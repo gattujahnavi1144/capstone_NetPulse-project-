@@ -2,7 +2,7 @@ from typing import Literal
 
 import pytest
 
-from app.models import DeviceResponse
+from app.models import DeviceResponse, DeviceType
 from app.repositories.device_repository import InMemoryDeviceRepository
 from app.services.device_service import (
     DeviceAlreadyExistsError,
@@ -20,11 +20,12 @@ def service_and_repository() -> tuple[DeviceService, InMemoryDeviceRepository]:
 def make_device(
     device_id: str,
     status: Literal["online", "offline"] = "online",
+    device_type: DeviceType = "router",
 ) -> DeviceResponse:
     return DeviceResponse(
         device_id=device_id,
         name=f"Device {device_id}",
-        device_type="router",
+        device_type=device_type,
         ip_address="192.0.2.10",
         status=status,
     )
@@ -57,6 +58,32 @@ def test_missing_device_raises_device_not_found(service_and_repository) -> None:
 
     with pytest.raises(DeviceNotFoundError):
         service.update_status("RTR-404", "offline")
+
+
+def test_empty_device_summary(service_and_repository) -> None:
+    service, _ = service_and_repository
+
+    summary = service.get_device_summary()
+
+    assert summary.total_devices == 0
+    assert summary.online_count == 0
+    assert summary.offline_count == 0
+    assert summary.device_types == []
+
+
+def test_populated_device_summary_counts_and_sorts_unique_types(service_and_repository) -> None:
+    service, _ = service_and_repository
+    service.register(make_device("SWT-201", status="offline", device_type="switch"))
+    service.register(make_device("SRV-301", device_type="server"))
+    service.register(make_device("RTR-101", device_type="router"))
+    service.register(make_device("RTR-102", device_type="router"))
+
+    summary = service.get_device_summary()
+
+    assert summary.total_devices == 4
+    assert summary.online_count == 3
+    assert summary.offline_count == 1
+    assert summary.device_types == ["router", "server", "switch"]
 
 
 def test_initial_offline_registration_creates_no_alert(service_and_repository) -> None:

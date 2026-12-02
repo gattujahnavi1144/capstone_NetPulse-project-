@@ -51,9 +51,93 @@ def test_device_rejects_non_ipv4_address() -> None:
     assert response.status_code == 422
 
 
+def test_domain_errors_are_mapped_by_app_exception_handlers() -> None:
+    client = TestClient(create_app())
+    payload = {
+        "device_id": "RTR-101",
+        "name": "Branch Router",
+        "device_type": "router",
+        "ip_address": "192.168.10.1",
+    }
+
+    assert client.post("/devices", json=payload).status_code == 201
+
+    duplicate_response = client.post("/devices", json=payload)
+    assert duplicate_response.status_code == 409
+    assert duplicate_response.json() == {"detail": "Device already exists"}
+
+    missing_response = client.get("/devices/UNKNOWN")
+    assert missing_response.status_code == 404
+    assert missing_response.json() == {"detail": "Device not found"}
+
+    missing_status_response = client.patch(
+        "/devices/UNKNOWN/status",
+        json={"status": "offline"},
+    )
+    assert missing_status_response.status_code == 404
+    assert missing_status_response.json() == {"detail": "Device not found"}
+
+
 def test_health_endpoint() -> None:
     client = TestClient(create_app())
     assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_device_summary_counts_statuses_and_sorts_unique_types() -> None:
+    client = TestClient(create_app())
+    devices = [
+        {"device_id": "RTR-101", "name": "router-a", "device_type": "router", "ip_address": "192.0.2.1"},
+        {
+            "device_id": "SWT-101",
+            "name": "switch-a",
+            "device_type": "switch",
+            "ip_address": "192.0.2.2",
+            "status": "offline",
+        },
+        {"device_id": "RTR-102", "name": "router-b", "device_type": "router", "ip_address": "192.0.2.3"},
+    ]
+    for device in devices:
+        response = client.post("/devices", json=device)
+        assert response.status_code == 201
+
+    response = client.get("/devices/summary")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_devices": 3,
+        "online_count": 2,
+        "offline_count": 1,
+        "device_types": ["router", "switch"],
+    }
+
+
+def test_simulated_probe_is_deterministic_and_has_no_side_effects() -> None:
+    client = TestClient(create_app())
+    response = client.post(
+        "/devices",
+        json={
+            "device_id": "RTR-101",
+            "name": "Branch Router",
+            "device_type": "router",
+            "ip_address": "192.168.10.1",
+        },
+    )
+    assert response.status_code == 201
+
+    expected_probe = {"device_id": "RTR-101", "reachable": True, "simulated": True}
+    assert client.get("/devices/RTR-101/probe").json() == expected_probe
+    assert client.get("/devices/RTR-101/probe").json() == expected_probe
+    assert client.get("/devices/RTR-101").json()["status"] == "online"
+    assert client.get("/alerts").json() == []
+
+
+def test_probe_missing_device_returns_not_found() -> None:
+    client = TestClient(create_app())
+
+    response = client.get("/devices/UNKNOWN/probe")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Device not found"}
 
 
 def test_openapi_includes_model_examples_and_error_responses() -> None:

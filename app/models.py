@@ -42,6 +42,19 @@ class DeviceResponse(DeviceCreate):
     device_id: str = Field(min_length=1, max_length=64)
 
 
+class DeviceSummaryResponse(BaseModel):
+    total_devices: int
+    online_count: int
+    offline_count: int
+    device_types: list[DeviceType]
+
+
+class DeviceProbeResponse(BaseModel):
+    device_id: str
+    reachable: bool
+    simulated: bool
+
+
 class StatusUpdate(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
