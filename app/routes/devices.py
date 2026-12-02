@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, status
 
 from app.models import (
     AlertResponse,
@@ -11,14 +11,18 @@ from app.models import (
     HealthResponse,
     StatusUpdate,
 )
+from app.repositories.contracts import DeviceRepository
+from app.repositories.sqlalchemy_device_repository import get_sqlalchemy_device_repository
 from app.services.device_service import DeviceService
 from app.services.probe import simulate_device_probe
 
 router = APIRouter()
 
 
-def get_device_service(request: Request) -> DeviceService:
-    return request.app.state.device_service
+def get_device_service(
+    repository: DeviceRepository = Depends(get_sqlalchemy_device_repository),
+) -> DeviceService:
+    return DeviceService(repository)
 
 
 @router.post(

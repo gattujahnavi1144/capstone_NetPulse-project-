@@ -1,12 +1,18 @@
+import asyncio
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
+from app.db.database import Base
 from app.main import create_app
 from app.models import DeviceResponse
 from app.repositories.device_repository import InMemoryDeviceRepository
+from app.services.probe import simulate_device_probe
 from app.services.device_service import (
     DeviceAlreadyExistsError,
     DeviceNotFoundError,
@@ -14,8 +20,29 @@ from app.services.device_service import (
 )
 
 
-def test_device_crud_flow() -> None:
-    client = TestClient(create_app())
+@pytest.fixture
+def client(tmp_path, monkeypatch) -> Iterator[TestClient]:
+    test_engine = create_engine(
+        f"sqlite:///{tmp_path / 'api-tests.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    test_session_factory = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+    )
+    Base.metadata.create_all(bind=test_engine)
+    monkeypatch.setattr("app.db.database.SessionLocal", test_session_factory)
+    monkeypatch.setattr("app.main.engine", test_engine)
+
+    try:
+        with TestClient(create_app()) as test_client:
+            yield test_client
+    finally:
+        test_engine.dispose()
+
+
+def test_device_crud_flow(client: TestClient) -> None:
     payload = {
         "device_id": "RTR-101",
         "name": "switch-01",
@@ -42,8 +69,7 @@ def test_device_crud_flow() -> None:
     assert status_response.json()["status"] == "offline"
 
 
-def test_device_rejects_non_ipv4_address() -> None:
-    client = TestClient(create_app())
+def test_device_rejects_non_ipv4_address(client: TestClient) -> None:
     response = client.post(
         "/devices",
         json={"name": "router-01", "device_type": "router", "ip_address": "2001:db8::1"},
@@ -51,8 +77,7 @@ def test_device_rejects_non_ipv4_address() -> None:
     assert response.status_code == 422
 
 
-def test_domain_errors_are_mapped_by_app_exception_handlers() -> None:
-    client = TestClient(create_app())
+def test_domain_errors_are_mapped_by_app_exception_handlers(client: TestClient) -> None:
     payload = {
         "device_id": "RTR-101",
         "name": "Branch Router",
@@ -78,13 +103,11 @@ def test_domain_errors_are_mapped_by_app_exception_handlers() -> None:
     assert missing_status_response.json() == {"detail": "Device not found"}
 
 
-def test_health_endpoint() -> None:
-    client = TestClient(create_app())
+def test_health_endpoint(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_device_summary_counts_statuses_and_sorts_unique_types() -> None:
-    client = TestClient(create_app())
+def test_device_summary_counts_statuses_and_sorts_unique_types(client: TestClient) -> None:
     devices = [
         {"device_id": "RTR-101", "name": "router-a", "device_type": "router", "ip_address": "192.0.2.1"},
         {
@@ -111,8 +134,7 @@ def test_device_summary_counts_statuses_and_sorts_unique_types() -> None:
     }
 
 
-def test_simulated_probe_is_deterministic_and_has_no_side_effects() -> None:
-    client = TestClient(create_app())
+def test_simulated_probe_is_deterministic_and_has_no_side_effects(client: TestClient) -> None:
     response = client.post(
         "/devices",
         json={
@@ -131,17 +153,24 @@ def test_simulated_probe_is_deterministic_and_has_no_side_effects() -> None:
     assert client.get("/alerts").json() == []
 
 
-def test_probe_missing_device_returns_not_found() -> None:
-    client = TestClient(create_app())
+def test_hands_on_2_async_probe_with_asyncio_run() -> None:
+    result = asyncio.run(simulate_device_probe("RTR-ASYNC-1"))
 
+    assert result == {
+        "device_id": "RTR-ASYNC-1",
+        "reachable": True,
+        "simulated": True,
+    }
+
+
+def test_probe_missing_device_returns_not_found(client: TestClient) -> None:
     response = client.get("/devices/UNKNOWN/probe")
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Device not found"}
 
 
-def test_openapi_includes_model_examples_and_error_responses() -> None:
-    client = TestClient(create_app())
+def test_openapi_includes_model_examples_and_error_responses(client: TestClient) -> None:
     openapi = client.get("/openapi.json").json()
 
     device_example = openapi["components"]["schemas"]["DeviceCreate"]["examples"][0]
@@ -193,8 +222,7 @@ def test_service_register_errors_and_missing_device() -> None:
         service.get(uuid4())
 
 
-def test_offline_alert_is_created_only_on_online_to_offline_transition() -> None:
-    client = TestClient(create_app())
+def test_offline_alert_is_created_only_on_online_to_offline_transition(client: TestClient) -> None:
     created_response = client.post(
         "/devices",
         json={"name": "router-online", "device_type": "router", "ip_address": "192.0.2.10"},
