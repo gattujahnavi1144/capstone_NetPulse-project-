@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, status
+import structlog
 
 from app.models import (
     AlertResponse,
@@ -11,10 +12,13 @@ from app.models import (
     HealthResponse,
     StatusUpdate,
 )
+from app.logging_config import safe_device_id
 from app.repositories.contracts import DeviceRepository
 from app.repositories.sqlalchemy_device_repository import get_sqlalchemy_device_repository
 from app.services.device_service import DeviceService
 from app.services.probe import simulate_device_probe
+
+logger = structlog.get_logger(__name__)
 
 router = APIRouter()
 
@@ -42,6 +46,10 @@ def create_device(
     device = DeviceResponse(
         device_id=device_id,
         **device_input.model_dump(exclude={"device_id"}),
+    )
+    logger.info(
+        "device_registration_requested",
+        device_id=safe_device_id(device.device_id),
     )
     return service.register(device)
 

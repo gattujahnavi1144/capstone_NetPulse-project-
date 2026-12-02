@@ -1,17 +1,24 @@
 import asyncio
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+import io
+import json
+import logging
+import re
+from unittest.mock import Mock
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
+import structlog
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db.database import Base
+from app.db.database import Base, get_session
 from app.main import create_app
 from app.models import DeviceResponse
 from app.repositories.device_repository import InMemoryDeviceRepository
+from app.routes.devices import get_device_service
 from app.services.probe import simulate_device_probe
 from app.services.device_service import (
     DeviceAlreadyExistsError,
@@ -26,19 +33,33 @@ def client(tmp_path, monkeypatch) -> Iterator[TestClient]:
         f"sqlite:///{tmp_path / 'api-tests.db'}",
         connect_args={"check_same_thread": False},
     )
+    Base.metadata.create_all(bind=test_engine)
     test_session_factory = sessionmaker(
         bind=test_engine,
         autoflush=False,
         autocommit=False,
     )
-    Base.metadata.create_all(bind=test_engine)
-    monkeypatch.setattr("app.db.database.SessionLocal", test_session_factory)
     monkeypatch.setattr("app.main.engine", test_engine)
+    app = create_app()
+
+    def override_get_session():
+        session = test_session_factory()
+        try:
+            yield session
+            session.commit()
+        except BaseException:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_session] = override_get_session
 
     try:
-        with TestClient(create_app()) as test_client:
+        with TestClient(app) as test_client:
             yield test_client
     finally:
+        app.dependency_overrides.clear()
         test_engine.dispose()
 
 
@@ -101,6 +122,246 @@ def test_domain_errors_are_mapped_by_app_exception_handlers(client: TestClient) 
     )
     assert missing_status_response.status_code == 404
     assert missing_status_response.json() == {"detail": "Device not found"}
+
+
+def test_request_id_middleware_validates_and_echoes_request_ids(client: TestClient) -> None:
+    valid_response = client.get(
+        "/health",
+        headers={"X-Request-ID": "lab-trace-201"},
+    )
+    assert valid_response.status_code == 200
+    assert valid_response.headers["X-Request-ID"] == "lab-trace-201"
+
+    invalid_response = client.get(
+        "/devices/UNKNOWN",
+        headers={"X-Request-ID": "lab trace 201"},
+    )
+    generated_request_id = invalid_response.headers["X-Request-ID"]
+    assert invalid_response.status_code == 404
+    assert invalid_response.json() == {"detail": "Device not found"}
+    assert re.fullmatch(r"[0-9a-f]{32}", generated_request_id)
+    assert generated_request_id != "lab trace 201"
+
+
+def test_request_ids_are_reflected_in_rendered_json_logs(
+    client: TestClient,
+) -> None:
+    handler = next(
+        handler
+        for handler in logging.getLogger("app").handlers
+        if getattr(handler, "_netpulse_structlog_handler", False)
+    )
+    previous_stream = handler.stream
+    output_stream = io.StringIO()
+    handler.setStream(output_stream)
+
+    def read_events() -> tuple[str, list[dict[str, object]]]:
+        output = output_stream.getvalue()
+        output_stream.seek(0)
+        output_stream.truncate(0)
+        return output, [json.loads(line) for line in output.splitlines() if line.strip()]
+
+    try:
+        generated_response = client.get("/health")
+        generated_request_id = generated_response.headers["X-Request-ID"]
+        assert re.fullmatch(r"[0-9a-f]{32}", generated_request_id)
+        generated_output, generated_events = read_events()
+        assert len(generated_events) == 1
+        assert generated_events[0]["event"] == "request_completed"
+        assert generated_events[0]["level"] == "info"
+        assert generated_events[0]["request_id"] == generated_request_id
+        datetime.fromisoformat(str(generated_events[0]["timestamp"]).replace("Z", "+00:00"))
+
+        supplied_response = client.get(
+            "/devices/UNKNOWN?token=DO-NOT-LOG",
+            headers={"X-Request-ID": "lab-trace-201"},
+        )
+        assert supplied_response.status_code == 404
+        assert supplied_response.headers["X-Request-ID"] == "lab-trace-201"
+        supplied_output, supplied_events = read_events()
+        assert {event["event"] for event in supplied_events} == {
+            "domain_error",
+            "request_completed",
+        }
+        for event in supplied_events:
+            assert event["request_id"] == "lab-trace-201"
+            expected_level = "warning" if event["event"] == "domain_error" else "info"
+            assert event["level"] == expected_level
+            datetime.fromisoformat(str(event["timestamp"]).replace("Z", "+00:00"))
+        completion = next(
+            event for event in supplied_events if event["event"] == "request_completed"
+        )
+        assert completion["path"] == "/devices/{device_id}"
+        assert "DO-NOT-LOG" not in supplied_output
+
+        invalid_response = client.get(
+            "/health",
+            headers={"X-Request-ID": "bad request id"},
+        )
+        invalid_request_id = invalid_response.headers["X-Request-ID"]
+        assert re.fullmatch(r"[0-9a-f]{32}", invalid_request_id)
+        assert invalid_request_id != "bad request id"
+        _, invalid_events = read_events()
+        assert len(invalid_events) == 1
+        assert invalid_events[0]["event"] == "request_completed"
+        assert invalid_events[0]["request_id"] == invalid_request_id
+        assert invalid_events[0]["level"] == "info"
+        datetime.fromisoformat(str(invalid_events[0]["timestamp"]).replace("Z", "+00:00"))
+        assert "DO-NOT-LOG" not in generated_output
+    finally:
+        handler.setStream(previous_stream)
+
+
+def test_handled_domain_error_logs_warning_and_one_completed_event(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    logger = Mock()
+    observed_request_ids = []
+
+    def observe_request_context(event: str, **fields: object) -> None:
+        if event == "request_completed":
+            observed_request_ids.append(
+                structlog.contextvars.get_contextvars().get("request_id")
+            )
+
+    logger.info.side_effect = observe_request_context
+    monkeypatch.setattr("app.main.logger", logger)
+
+    response = client.get(
+        "/devices/UNKNOWN?token=not-for-logs",
+        headers={"X-Request-ID": "lab-trace-404"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Device not found"}
+    assert response.headers["X-Request-ID"] == "lab-trace-404"
+    logger.warning.assert_called_once_with(
+        "domain_error",
+        error_type="DeviceNotFoundError",
+        device_id="UNKNOWN",
+    )
+    logger.exception.assert_not_called()
+    logger.info.assert_called_once()
+    completed_event, completed_fields = logger.info.call_args.args[0], logger.info.call_args.kwargs
+    assert completed_event == "request_completed"
+    assert completed_fields == {
+        "method": "GET",
+        "path": "/devices/{device_id}",
+        "status_code": 404,
+        "duration_ms": completed_fields["duration_ms"],
+    }
+    assert isinstance(completed_fields["duration_ms"], float)
+    assert "request_id" not in completed_fields
+    assert observed_request_ids == ["lab-trace-404"]
+    assert "token=not-for-logs" not in repr(logger.mock_calls)
+
+
+def test_conflict_handler_logs_single_safe_domain_warning(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    logger = Mock()
+    monkeypatch.setattr("app.main.logger", logger)
+    payload = {
+        "device_id": "RTR-DUP-1",
+        "name": "Branch Router",
+        "device_type": "router",
+        "ip_address": "192.0.2.44",
+    }
+    assert client.post("/devices", json=payload).status_code == 201
+
+    response = client.post("/devices", json=payload)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Device already exists"}
+    logger.warning.assert_called_once_with(
+        "domain_error",
+        error_type="DeviceAlreadyExistsError",
+        device_id="RTR-DUP-1",
+    )
+
+
+def test_unexpected_error_is_logged_and_reraised_with_one_completion_event(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    logger = Mock()
+    observed_request_ids = []
+
+    def observe_request_context(event: str, **fields: object) -> None:
+        if event == "request_completed":
+            observed_request_ids.append(
+                structlog.contextvars.get_contextvars().get("request_id")
+            )
+
+    logger.info.side_effect = observe_request_context
+    monkeypatch.setattr("app.main.logger", logger)
+
+    class UnexpectedService:
+        def get(self, device_id: str) -> DeviceResponse:
+            raise RuntimeError("credentials=must-not-be-an-explicit-field")
+
+    client.app.dependency_overrides[get_device_service] = lambda: UnexpectedService()
+
+    with pytest.raises(Exception):
+        client.get(
+            "/devices/RTR-101?token=must-not-be-logged",
+            headers={"X-Request-ID": "lab-trace-500"},
+        )
+
+    logger.exception.assert_called_once()
+    exception_event = logger.exception.call_args.args[0]
+    exception_fields = logger.exception.call_args.kwargs
+    assert exception_event == "request_failed"
+    assert set(exception_fields) == {"error_type"}
+    assert "must-not-be" not in repr(logger.exception.call_args)
+    logger.info.assert_called_once()
+    completed_fields = logger.info.call_args.kwargs
+    assert logger.info.call_args.args[0] == "request_completed"
+    assert completed_fields["path"] == "/devices/{device_id}"
+    assert completed_fields["status_code"] == 500
+    assert observed_request_ids == ["lab-trace-500"]
+
+
+def test_registration_route_event_uses_middleware_request_id(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    logger = Mock()
+    observed_context = {}
+
+    def capture_event_context(event: str, **fields: str) -> None:
+        observed_context.update(fields)
+        observed_context["event"] = event
+        observed_context["request_id"] = structlog.contextvars.get_contextvars().get(
+            "request_id"
+        )
+
+    logger.info.side_effect = capture_event_context
+    monkeypatch.setattr("app.routes.devices.logger", logger)
+
+    response = client.post(
+        "/devices",
+        headers={"X-Request-ID": "lab-trace-201"},
+        json={
+            "device_id": "RTR-TRACE-201",
+            "name": "Traced Router",
+            "device_type": "router",
+            "ip_address": "192.0.2.21",
+        },
+    )
+
+    assert response.status_code == 201
+    logger.info.assert_called_once_with(
+        "device_registration_requested",
+        device_id="RTR-TRACE-201",
+    )
+    assert observed_context == {
+        "device_id": "RTR-TRACE-201",
+        "event": "device_registration_requested",
+        "request_id": "lab-trace-201",
+    }
 
 
 def test_health_endpoint(client: TestClient) -> None:

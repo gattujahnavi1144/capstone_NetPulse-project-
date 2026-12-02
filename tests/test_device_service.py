@@ -1,4 +1,5 @@
 from typing import Literal
+from unittest.mock import Mock
 
 import pytest
 
@@ -39,6 +40,55 @@ def test_register_device(service_and_repository) -> None:
 
     assert registered == device
     assert service.get("RTR-101") == device
+
+
+def test_registration_logs_event_and_safe_device_id(service_and_repository, monkeypatch) -> None:
+    service, _ = service_and_repository
+    device = make_device("RTR-101")
+    logger = Mock()
+    monkeypatch.setattr("app.services.device_service.logger", logger)
+
+    service.register(device)
+
+    logger.info.assert_called_once_with("device_registered", device_id="RTR-101")
+
+
+def test_missing_device_does_not_duplicate_handler_warning(service_and_repository, monkeypatch) -> None:
+    service, _ = service_and_repository
+    logger = Mock()
+    monkeypatch.setattr("app.services.device_service.logger", logger)
+
+    with pytest.raises(DeviceNotFoundError):
+        service.get_device("RTR-404\ninjected")
+
+    logger.warning.assert_not_called()
+
+
+def test_status_and_offline_alert_events_are_emitted_once(
+    service_and_repository,
+    monkeypatch,
+) -> None:
+    service, _ = service_and_repository
+    service_logger = Mock()
+    alert_logger = Mock()
+    monkeypatch.setattr("app.services.device_service.logger", service_logger)
+    monkeypatch.setattr("app.events.logger", alert_logger)
+    service.register(make_device("RTR-101"))
+    service_logger.info.reset_mock()
+
+    service.update_status("RTR-101", "offline")
+    service.update_status("RTR-101", "offline")
+
+    service_logger.info.assert_called_once_with(
+        "device_status_changed",
+        device_id="RTR-101",
+        status="offline",
+    )
+    alert_logger.info.assert_called_once_with(
+        "offline_alert_created",
+        device_id="RTR-101",
+    )
+    assert len(service.list_alerts()) == 1
 
 
 def test_register_duplicate_raises_device_already_exists(service_and_repository) -> None:
