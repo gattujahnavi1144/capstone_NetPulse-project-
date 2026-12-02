@@ -1,0 +1,36 @@
+:root {
+  --mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+  font-family: 'Aptos', 'Segoe UI', sans-serif;
+  color: #24342c;
+  background: #f0f3ef;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+#root {
+  min-height: 100svh;
+  width: 100%;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}

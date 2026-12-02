@@ -395,6 +395,63 @@ def test_device_summary_counts_statuses_and_sorts_unique_types(client: TestClien
     }
 
 
+def test_device_list_filters_search_sort_and_pagination(client: TestClient) -> None:
+    devices = [
+        {
+            "device_id": "RTR-102",
+            "name": "North Router",
+            "device_type": "router",
+            "ip_address": "192.0.2.2",
+        },
+        {
+            "device_id": "SW-103",
+            "name": "Floor Switch",
+            "device_type": "switch",
+            "ip_address": "192.0.2.3",
+            "status": "offline",
+        },
+        {
+            "device_id": "RTR-101",
+            "name": "Branch Router",
+            "device_type": "router",
+            "ip_address": "192.0.2.1",
+        },
+    ]
+    for device in devices:
+        assert client.post("/devices", json=device).status_code == 201
+
+    all_devices = client.get("/devices")
+    assert all_devices.status_code == 200
+    assert [device["device_id"] for device in all_devices.json()] == [
+        "RTR-101",
+        "RTR-102",
+        "SW-103",
+    ]
+    assert [device["device_id"] for device in client.get("/devices?status=offline").json()] == [
+        "SW-103"
+    ]
+    assert [
+        device["device_id"]
+        for device in client.get("/devices?device_type=router").json()
+    ] == ["RTR-101", "RTR-102"]
+    assert [device["device_id"] for device in client.get("/devices?search=BRANCH").json()] == [
+        "RTR-101"
+    ]
+    assert [
+        device["device_id"]
+        for device in client.get("/devices?limit=1&offset=1").json()
+    ] == ["RTR-102"]
+    assert [
+        device["device_id"] for device in client.get("/devices?offset=1").json()
+    ] == ["RTR-102", "SW-103"]
+
+
+def test_device_list_rejects_invalid_pagination(client: TestClient) -> None:
+    for query in ("limit=0", "limit=101", "offset=-1"):
+        response = client.get(f"/devices?{query}")
+        assert response.status_code == 422
+
+
 def test_simulated_probe_is_deterministic_and_has_no_side_effects(client: TestClient) -> None:
     response = client.post(
         "/devices",

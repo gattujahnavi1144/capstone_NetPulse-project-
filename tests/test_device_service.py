@@ -6,6 +6,7 @@ import pytest
 from app.models import DeviceResponse, DeviceType
 from app.repositories.device_repository import InMemoryDeviceRepository
 from app.services.device_service import (
+    DEFAULT_PAGE_SIZE,
     DeviceAlreadyExistsError,
     DeviceNotFoundError,
     DeviceService,
@@ -134,6 +135,20 @@ def test_populated_device_summary_counts_and_sorts_unique_types(service_and_repo
     assert summary.online_count == 3
     assert summary.offline_count == 1
     assert summary.device_types == ["router", "server", "switch"]
+
+
+def test_offset_without_limit_uses_default_page_size(service_and_repository) -> None:
+    service, _ = service_and_repository
+    for index in range(DEFAULT_PAGE_SIZE + 3):
+        service.register(make_device(f"DEV-{index:03d}"))
+
+    devices = service.list(offset=DEFAULT_PAGE_SIZE)
+
+    assert [device.device_id for device in devices] == [
+        "DEV-020",
+        "DEV-021",
+        "DEV-022",
+    ]
 
 
 def test_initial_offline_registration_creates_no_alert(service_and_repository) -> None:
