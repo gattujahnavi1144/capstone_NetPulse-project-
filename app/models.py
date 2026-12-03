@@ -1,15 +1,34 @@
 import ipaddress
 from datetime import datetime
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-DeviceType = Literal["router", "switch", "server"]
-DeviceStatus = Literal["online", "offline"]
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator
 
 
+# Remove surrounding whitespace before status or IP validation.
+# For example, " online " becomes "online"; internal spaces are not changed.
+# Non-string values pass through unchanged so later validators can reject them
+# rather than silently accepting a converted value such as str(123).
+def trim_string(value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
+
+
+# Accept any user-entered type, including "Firewall", not just preset categories.
+# Require a real string with 1-16 characters after trimming; whitespace-only
+# values fail validation. This is not a uniqueness check: devices may share types.
+DeviceType = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=16)]
+# BeforeValidator trims the input before Literal checks the allowed values.
+# Only lowercase "online" and "offline" are valid: " offline " is accepted,
+# while "OFFLINE", empty strings, null, and numbers are rejected.
+DeviceStatus = Annotated[Literal["online", "offline"], BeforeValidator(trim_string)]
+
+
+# FastAPI validates POST /devices against this schema before calling the route.
+# Name, device_type, and ip_address are required; status defaults to "online".
+# extra="forbid" rejects unrelated fields instead of silently ignoring them.
+# Invalid request fields produce HTTP 422 and do not reach the device-saving code.
+# Duplicate ID/name checks are business rules handled separately by DeviceService.
 class DeviceCreate(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -31,11 +50,26 @@ class DeviceCreate(BaseModel):
         },
     )
 
+    # Supplied IDs must be strings of 1-64 characters, but need not be UUIDs.
+    # Keep their text unchanged; absent/null IDs are generated as UUIDs by the route.
     device_id: str | None = Field(default=None, min_length=1, max_length=64)
-    name: str = Field(min_length=1, max_length=100)
+    # Trim first, then require 1-100 characters; numbers and whitespace-only names fail.
+    # Preserve the user's letter case for display; case folding is only for comparisons.
+    name: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=100)]
     device_type: DeviceType
     ip_address: ipaddress.IPv4Address
     status: DeviceStatus = "online"
+
+    # Run before Pydantic parses the address so integers cannot become IPv4 addresses.
+    # JSON clients must send a string; IPv4Address objects remain valid for Python callers.
+    # Trim text, then let IPv4Address reject malformed addresses and IPv6 values.
+    # ValueError becomes a field-specific HTTP 422 response for API requests.
+    @field_validator("ip_address", mode="before")
+    @classmethod
+    def validate_ip_input(cls, value: object) -> object:
+        if not isinstance(value, (str, ipaddress.IPv4Address)):
+            raise ValueError("IP address must be an IPv4 address string")
+        return trim_string(value)
 
 
 class DeviceResponse(DeviceCreate):
@@ -55,6 +89,10 @@ class DeviceProbeResponse(BaseModel):
     simulated: bool
 
 
+# Validate the body of PATCH /devices/{device_id}/status independently of registration.
+# Status has no default here, so {} is invalid; the shared DeviceStatus rule checks it.
+# Reject additional fields such as name so this endpoint cannot edit other properties.
+# Invalid bodies return HTTP 422 before status changes or alert creation can occur.
 class StatusUpdate(BaseModel):
     model_config = ConfigDict(
         extra="forbid",

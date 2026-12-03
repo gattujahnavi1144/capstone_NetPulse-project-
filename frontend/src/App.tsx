@@ -1,25 +1,35 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Activity, Box, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Network, Plus, Router, Search, Server, X } from 'lucide-react'
 import './App.css'
 import {
   createDevice,
+  fetchDeviceSummary,
   fetchDevices,
   isDeviceList,
   isDeviceResponse,
+  isDeviceSummary,
+  updateDeviceStatus,
 } from './services/deviceApi'
 import type {
   Device,
   DeviceCreatePayload,
   DeviceFilters,
   DeviceStatus,
-  DeviceType,
 } from './services/deviceApi'
 
 type LoadState = 'loading' | 'success' | 'error'
 type SubmitState = 'idle' | 'submitting'
+const PAGE_SIZE = 10
+
+const deviceTypeIcons = new Map<string, typeof Router>([
+  ['router', Router],
+  ['switch', Network],
+  ['server', Server],
+])
 
 const emptyDeviceForm: DeviceCreatePayload = {
   name: '',
-  device_type: 'router',
+  device_type: '',
   ip_address: '',
   status: 'online',
 }
@@ -38,46 +48,55 @@ function isValidIPv4(address: string): boolean {
 function App() {
   const [allDevices, setAllDevices] = useState<Device[]>([])
   const [devices, setDevices] = useState<Device[]>([])
+  const [deviceTypes, setDeviceTypes] = useState<string[]>([])
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [errorMessage, setErrorMessage] = useState('')
   const [hasLoadedInventory, setHasLoadedInventory] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedStatus, setSelectedStatus] = useState<'all' | DeviceStatus>('all')
-  const [selectedType, setSelectedType] = useState<'all' | DeviceType>('all')
+  const [selectedType, setSelectedType] = useState('')
+  const [page, setPage] = useState(0)
+  const [hasNextPage, setHasNextPage] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [formValues, setFormValues] = useState<DeviceCreatePayload>(emptyDeviceForm)
   const [submitState, setSubmitState] = useState<SubmitState>('idle')
   const [formError, setFormError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
+  const [updatingDevices, setUpdatingDevices] = useState<Set<string>>(new Set())
+  const [statusError, setStatusError] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
     const filters: DeviceFilters = {
       ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
       ...(selectedStatus !== 'all' ? { status: selectedStatus } : {}),
-      ...(selectedType !== 'all' ? { device_type: selectedType } : {}),
+      ...(selectedType ? { device_type: selectedType } : {}),
     }
-    const hasFilters = Object.keys(filters).length > 0
-
     async function loadDevices() {
       setLoadState('loading')
       try {
-        const allPromise = fetchDevices({}, controller.signal)
-        const visiblePromise = hasFilters
-          ? fetchDevices(filters, controller.signal)
-          : allPromise
-        const [allPayload, visiblePayload] = await Promise.all([
-          allPromise,
-          visiblePromise,
+        const [allPayload, visiblePayload, nextPayload, summaryPayload] = await Promise.all([
+          fetchDevices({}, controller.signal),
+          fetchDevices({ ...filters, limit: PAGE_SIZE, offset: page * PAGE_SIZE }, controller.signal),
+          fetchDevices({ ...filters, limit: 1, offset: (page + 1) * PAGE_SIZE }, controller.signal),
+          fetchDeviceSummary(controller.signal),
         ])
 
-        if (!isDeviceList(allPayload) || !isDeviceList(visiblePayload)) {
+        if (!isDeviceList(allPayload) || !isDeviceList(visiblePayload) || !isDeviceList(nextPayload) || !isDeviceSummary(summaryPayload)) {
           throw new Error('The devices response has an unexpected format.')
+        }
+        if (controller.signal.aborted) return
+
+        if (visiblePayload.length === 0 && page > 0) {
+          setPage(0)
+          return
         }
 
         setAllDevices(allPayload)
         setDevices(visiblePayload)
+        setDeviceTypes(summaryPayload.device_types)
+        setHasNextPage(nextPayload.length > 0)
         setHasLoadedInventory(true)
         setErrorMessage('')
         setLoadState('success')
@@ -92,13 +111,13 @@ function App() {
 
     void loadDevices()
     return () => controller.abort()
-  }, [searchTerm, selectedStatus, selectedType, refreshKey])
+  }, [searchTerm, selectedStatus, selectedType, page, refreshKey])
 
   const onlineCount = allDevices.filter((device) => device.status === 'online').length
   const offlineCount = allDevices.length - onlineCount
 
   const hasFilters = Boolean(
-    searchTerm.trim() || selectedStatus !== 'all' || selectedType !== 'all',
+    searchTerm.trim() || selectedStatus !== 'all' || selectedType,
   )
 
   function openRegistrationForm() {
@@ -125,7 +144,35 @@ function App() {
   function clearFilters() {
     setSearchTerm('')
     setSelectedStatus('all')
-    setSelectedType('all')
+    setSelectedType('')
+    setPage(0)
+  }
+
+  async function handleStatusChange(device: Device, status: DeviceStatus) {
+    if (status === device.status || updatingDevices.has(device.device_id)) return
+
+    setUpdatingDevices((current) => new Set(current).add(device.device_id))
+    setStatusError('')
+    setSuccessMessage('')
+    try {
+      const updated = await updateDeviceStatus(device.device_id, status)
+      if (!isDeviceResponse(updated) || updated.device_id !== device.device_id || updated.status !== status) {
+        throw new Error('The server returned an unexpected device response.')
+      }
+      setDevices((current) => current.map((item) => item.device_id === updated.device_id ? updated : item))
+      setAllDevices((current) => current.map((item) => item.device_id === updated.device_id ? updated : item))
+      setSuccessMessage(`${updated.name} is now ${updated.status}.`)
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unable to update device status.'
+      setStatusError(`Could not update ${device.name}: ${message}`)
+    } finally {
+      setUpdatingDevices((current) => {
+        const next = new Set(current)
+        next.delete(device.device_id)
+        return next
+      })
+      setRefreshKey((current) => current + 1)
+    }
   }
 
   async function handleRegistration(event: FormEvent<HTMLFormElement>) {
@@ -145,10 +192,16 @@ function App() {
       return
     }
 
+    const normalizedType = formValues.device_type.trim()
+    if (!normalizedType) {
+      setFormError('Device type is required.')
+      return
+    }
+
     const optionalDeviceId = formValues.device_id?.trim()
     const payload: DeviceCreatePayload = {
       name: normalizedName,
-      device_type: formValues.device_type,
+      device_type: normalizedType,
       ip_address: normalizedIp,
       status: formValues.status,
       ...(optionalDeviceId ? { device_id: optionalDeviceId } : {}),
@@ -179,7 +232,7 @@ function App() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="NetPulse device inventory">
-          <span className="brand-mark" aria-hidden="true">N</span>
+          <span className="brand-mark" aria-hidden="true"><Activity size={21} /></span>
           <span className="brand-name">NetPulse</span>
           <span className="brand-section">OPERATIONS</span>
         </a>
@@ -214,7 +267,7 @@ function App() {
           <article className="summary-card summary-card--total">
             <div className="summary-topline">
               <span className="summary-label">Total devices</span>
-              <span className="summary-index" aria-hidden="true">01</span>
+              <span className="summary-icon" aria-hidden="true"><Network size={20} /></span>
             </div>
             <strong className="summary-value" aria-live="polite">
               {hasLoadedInventory ? allDevices.length : '--'}
@@ -225,7 +278,7 @@ function App() {
           <article className="summary-card summary-card--online">
             <div className="summary-topline">
               <span className="summary-label">Online devices</span>
-              <span className="summary-index" aria-hidden="true">02</span>
+              <span className="summary-icon" aria-hidden="true"><CircleCheck size={20} /></span>
             </div>
             <strong className="summary-value" aria-live="polite">
               {hasLoadedInventory ? onlineCount : '--'}
@@ -236,7 +289,7 @@ function App() {
           <article className="summary-card summary-card--offline">
             <div className="summary-topline">
               <span className="summary-label">Offline devices</span>
-              <span className="summary-index" aria-hidden="true">03</span>
+              <span className="summary-icon" aria-hidden="true"><CircleAlert size={20} /></span>
             </div>
             <strong className="summary-value" aria-live="polite">
               {hasLoadedInventory ? offlineCount : '--'}
@@ -264,7 +317,7 @@ function App() {
                 type="button"
                 onClick={openRegistrationForm}
               >
-                Add Device
+                <Plus size={16} aria-hidden="true" /> Add Device
               </button>
             </div>
           </div>
@@ -272,20 +325,26 @@ function App() {
           <div className="inventory-controls">
             <label className="search-field">
               <span className="visually-hidden">Search devices by name, ID, or IP address</span>
-              <span className="search-icon" aria-hidden="true">⌕</span>
+              <Search className="search-icon" size={17} aria-hidden="true" />
               <input
                 type="search"
                 aria-label="Search devices by name, ID, or IP address"
                 placeholder="Search name, device ID, or IP"
                 value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
+                onChange={(event) => {
+                  setPage(0)
+                  setSearchTerm(event.target.value)
+                }}
               />
             </label>
             <label className="filter-field">
               <span>Status</span>
               <select
                 value={selectedStatus}
-                onChange={(event) => setSelectedStatus(event.target.value as 'all' | DeviceStatus)}
+                onChange={(event) => {
+                  setPage(0)
+                  setSelectedStatus(event.target.value as 'all' | DeviceStatus)
+                }}
               >
                 <option value="all">All statuses</option>
                 <option value="online">Online</option>
@@ -296,12 +355,15 @@ function App() {
               <span>Device type</span>
               <select
                 value={selectedType}
-                onChange={(event) => setSelectedType(event.target.value as 'all' | DeviceType)}
+                onChange={(event) => {
+                  setPage(0)
+                  setSelectedType(event.target.value)
+                }}
               >
-                <option value="all">All types</option>
-                <option value="router">Router</option>
-                <option value="switch">Switch</option>
-                <option value="server">Server</option>
+                <option value="">All types</option>
+                {deviceTypes.map((deviceType) => (
+                  <option key={deviceType} value={deviceType}>{deviceType}</option>
+                ))}
               </select>
             </label>
             {hasFilters && (
@@ -314,6 +376,12 @@ function App() {
               </button>
             )}
           </div>
+
+          {statusError && (
+            <div className="state-message state-message--error" role="alert">
+              <span>{statusError}</span>
+            </div>
+          )}
 
           {loadState === 'loading' && (
             <p className="state-message" role="status">Loading devices…</p>
@@ -350,28 +418,61 @@ function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {devices.map((device) => (
-                    <tr key={device.device_id}>
+                  {devices.map((device) => {
+                    const typeKey = device.device_type.toLowerCase()
+                    const DeviceIcon = deviceTypeIcons.get(typeKey) ?? Box
+                    return <tr key={device.device_id}>
                       <td><span className="device-id">{device.device_id}</span></td>
                       <td className="device-name">{device.name}</td>
                       <td>
-                        <span className={`type-label type-label--${device.device_type}`}>
+                        <span className={`type-label type-label--${deviceTypeIcons.has(typeKey) ? typeKey : 'other'}`}>
+                          <DeviceIcon size={16} aria-hidden="true" />
                           {device.device_type}
                         </span>
                       </td>
                       <td><span className="ip-address">{device.ip_address}</span></td>
                       <td>
-                        <span className={`status-label status-label--${device.status}`}>
+                        <span className={`status-label status-label--${device.status}`} aria-busy={updatingDevices.has(device.device_id)}>
                           <span className="status-dot" aria-hidden="true" />
-                          {device.status}
+                          <select
+                            className="status-select"
+                            aria-label={`Status for ${device.name} (${device.device_id})`}
+                            disabled={updatingDevices.has(device.device_id)}
+                            value={device.status}
+                            onChange={(event) => void handleStatusChange(device, event.target.value as DeviceStatus)}
+                          >
+                            <option value="online">Online</option>
+                            <option value="offline">Offline</option>
+                          </select>
+                          {updatingDevices.has(device.device_id) && <span role="status">Saving...</span>}
                         </span>
                       </td>
                     </tr>
-                  ))}
+                  })}
                 </tbody>
               </table>
             </div>
           )}
+
+          <nav className="pagination" aria-label="Device pages">
+            <button
+              className="pagination-button"
+              type="button"
+              onClick={() => setPage((current) => Math.max(0, current - 1))}
+              disabled={page === 0 || loadState !== 'success'}
+            >
+              <ChevronLeft size={16} aria-hidden="true" /> Previous
+            </button>
+            <span className="page-indicator" aria-live="polite">Page {page + 1}</span>
+            <button
+              className="pagination-button"
+              type="button"
+              onClick={() => setPage((current) => current + 1)}
+              disabled={!hasNextPage || loadState !== 'success'}
+            >
+              Next <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </nav>
         </section>
 
         <footer className="dashboard-footer">
@@ -408,7 +509,7 @@ function App() {
                 aria-label="Close registration form"
                 disabled={submitState === 'submitting'}
               >
-                ×
+                <X size={19} aria-hidden="true" />
               </button>
             </div>
             <p className="dialog-description">
@@ -444,16 +545,21 @@ function App() {
 
                 <label className="form-field">
                   <span>Device type <span className="required-marker">Required</span></span>
-                  <select
+                  <input
                     name="device_type"
-                    onChange={(event) => updateFormValue('device_type', event.target.value as DeviceType)}
+                    autoComplete="off"
+                    list="existing-device-types"
+                    maxLength={16}
+                    onChange={(event) => updateFormValue('device_type', event.target.value)}
+                    placeholder="e.g. firewall"
                     required
                     value={formValues.device_type}
-                  >
-                    <option value="router">Router</option>
-                    <option value="switch">Switch</option>
-                    <option value="server">Server</option>
-                  </select>
+                  />
+                  <datalist id="existing-device-types">
+                    {deviceTypes.map((deviceType) => (
+                      <option key={deviceType} value={deviceType} />
+                    ))}
+                  </datalist>
                 </label>
 
                 <label className="form-field">

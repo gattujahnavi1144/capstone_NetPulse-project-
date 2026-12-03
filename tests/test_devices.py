@@ -1,10 +1,12 @@
 import asyncio
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import io
 import json
 import logging
 import re
+from threading import Barrier
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -98,6 +100,173 @@ def test_device_rejects_non_ipv4_address(client: TestClient) -> None:
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("field", ["name", "device_type", "ip_address", "status"])
+@pytest.mark.parametrize("value", ["", " \t\n ", None, 123, True, [], {}])
+def test_invalid_registration_fields_do_not_write(client: TestClient, field: str, value: object) -> None:
+    payload = {
+        "device_id": "VALID-1",
+        "name": "Existing Device",
+        "device_type": "Firewall",
+        "ip_address": "192.0.2.1",
+        "status": "online",
+    }
+    assert client.post("/devices", json=payload).status_code == 201
+    before = client.get("/devices").json()
+    invalid = {**payload, "device_id": "INVALID-2", "name": "New Device", field: value}
+    response = client.post("/devices", json=invalid)
+    assert response.status_code == 422
+    assert any(error["loc"] == ["body", field] for error in response.json()["detail"])
+    assert client.get("/devices").json() == before
+    assert client.get("/alerts").json() == []
+
+
+@pytest.mark.parametrize("field", ["name", "device_type", "ip_address"])
+def test_missing_registration_fields_do_not_write(client: TestClient, field: str) -> None:
+    payload = {"name": "Device", "device_type": "Firewall", "ip_address": "192.0.2.1"}
+    del payload[field]
+    assert client.post("/devices", json=payload).status_code == 422
+    assert client.get("/devices").json() == []
+    assert client.get("/alerts").json() == []
+
+
+@pytest.mark.parametrize("changes", [
+    {"name": "x" * 101},
+    {"device_type": "x" * 17},
+    {"device_id": ""},
+    {"device_id": 123},
+    {"device_id": "x" * 65},
+    {"ip_address": "999.1.1.1"},
+    {"ip_address": "2001:db8::1"},
+    {"status": "unknown"},
+    {"status": "ONLINE"},
+    {"unexpected": "value"},
+])
+def test_invalid_registration_values_do_not_write(client: TestClient, changes: dict) -> None:
+    payload = {"name": "Device", "device_type": "Firewall", "ip_address": "192.0.2.1"}
+    assert client.post("/devices", json={**payload, **changes}).status_code == 422
+    assert client.get("/devices").json() == []
+    assert client.get("/alerts").json() == []
+
+
+def test_registration_trims_values_and_preserves_id_contract(client: TestClient) -> None:
+    payload = {
+        "device_id": "CUSTOM-RTR-1",
+        "name": "  Branch Device  ",
+        "device_type": "  Firewall  ",
+        "ip_address": "  192.0.2.1  ",
+        "status": "  online  ",
+    }
+    response = client.post("/devices", json=payload)
+    assert response.status_code == 201
+    assert response.json() == {key: value.strip() for key, value in payload.items()}
+    generated = client.post("/devices", json={
+        "name": "Another Device", "device_type": "firewall", "ip_address": "192.0.2.2",
+    })
+    assert generated.status_code == 201
+    assert re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", generated.json()["device_id"])
+    assert generated.json()["status"] == "online"
+    assert client.get("/devices/summary").json()["device_types"] == ["Firewall"]
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"status": ""}, {"status": " \t "}, {"status": None},
+    {"status": 1}, {"status": True}, {"status": []}, {"status": {}},
+    {"status": "unknown"}, {"status": "OFFLINE"},
+    {"status": "offline", "name": "Changed"},
+])
+def test_invalid_status_updates_do_not_write(client: TestClient, body: dict) -> None:
+    created = client.post("/devices", json={
+        "device_id": "RTR-1", "name": "Device", "device_type": "Firewall", "ip_address": "192.0.2.1",
+    })
+    assert created.status_code == 201
+    response = client.patch("/devices/RTR-1/status", json=body)
+    assert response.status_code == 422
+    assert client.get("/devices/RTR-1").json() == created.json()
+    assert client.get("/alerts").json() == []
+
+
+@pytest.mark.parametrize("duplicate_name", [
+    "Branch Firewall", "branch firewall", "  Branch Firewall  ", "\tBRANCH FIREWALL\n",
+])
+def test_custom_types_and_duplicate_names(client: TestClient, duplicate_name: str) -> None:
+    first = {
+        "device_id": "custom-1",
+        "name": "Branch Firewall",
+        "device_type": " Firewall ",
+        "ip_address": "192.0.2.41",
+    }
+    created = client.post("/devices", json=first)
+    assert created.status_code == 201
+    assert created.json()["device_type"] == "Firewall"
+    assert client.get("/devices/custom-1").json()["device_type"] == "Firewall"
+
+    second = {**first, "device_id": "custom-2", "name": "Other Firewall", "device_type": "firewall"}
+    assert client.post("/devices", json=second).status_code == 201
+    before_duplicate = client.get("/devices").json()
+    duplicate = client.post("/devices", json={**first, "device_id": "custom-3", "name": duplicate_name})
+    assert duplicate.status_code == 409
+    assert duplicate.json() == {"detail": "Device name already exists"}
+    assert client.get("/devices").json() == before_duplicate
+    assert client.get("/alerts").json() == []
+    assert len(client.get("/devices", params={"device_type": " FIREWALL "}).json()) == 2
+    assert client.get("/devices/summary").json()["device_types"] == ["Firewall"]
+
+
+@pytest.mark.parametrize("duplicate_id", [False, True])
+def test_database_conflicts_use_existing_response(client: TestClient, monkeypatch, duplicate_id: bool) -> None:
+    payload = {
+        "device_id": "original-id", "name": "Branch Router", "device_type": "Firewall",
+        "ip_address": "192.0.2.44",
+    }
+    created = client.post("/devices", json=payload)
+    assert created.status_code == 201
+    monkeypatch.setattr(DeviceService, "register", lambda self, device: self._repository.add_device(device))
+    response = client.post(
+        "/devices",
+        headers={"X-Request-ID": "database-conflict"},
+        json={**payload,
+              "device_id": "original-id" if duplicate_id else "other-id",
+              "name": "Different name" if duplicate_id else " branch router "},
+    )
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Device already exists" if duplicate_id else "Device name already exists"}
+    assert response.headers["X-Request-ID"] == "database-conflict"
+    assert client.get("/devices").json() == [created.json()]
+    assert client.get("/alerts").json() == []
+
+
+def test_concurrent_duplicate_names_do_not_create_two_devices(client: TestClient) -> None:
+    barrier = Barrier(2, timeout=5)
+
+    def register_device(device_id: str, name: str) -> int:
+        barrier.wait()
+        return client.post(
+            "/devices",
+            json={
+                "device_id": device_id,
+                "name": name,
+                "device_type": "firewall",
+                "ip_address": "192.0.2.45",
+            },
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(register_device, "concurrent-1", "Branch Firewall")
+        second = executor.submit(register_device, "concurrent-2", "  BRANCH FIREWALL  ")
+        assert sorted([first.result(), second.result()]) == [201, 409]
+
+    assert len(client.get("/devices").json()) == 1
+
+
+@pytest.mark.parametrize("device_type", ["", "   ", "x" * 17])
+def test_invalid_custom_type_is_rejected(client: TestClient, device_type: str) -> None:
+    response = client.post(
+        "/devices",
+        json={"name": "Example", "device_type": device_type, "ip_address": "192.0.2.42"},
+    )
+    assert response.status_code == 422
+
+
 def test_domain_errors_are_mapped_by_app_exception_handlers(client: TestClient) -> None:
     payload = {
         "device_id": "RTR-101",
@@ -107,8 +276,9 @@ def test_domain_errors_are_mapped_by_app_exception_handlers(client: TestClient) 
     }
 
     assert client.post("/devices", json=payload).status_code == 201
+    before_rejections = client.get("/devices").json()
 
-    duplicate_response = client.post("/devices", json=payload)
+    duplicate_response = client.post("/devices", json={**payload, "name": "Different name"})
     assert duplicate_response.status_code == 409
     assert duplicate_response.json() == {"detail": "Device already exists"}
 
@@ -122,6 +292,8 @@ def test_domain_errors_are_mapped_by_app_exception_handlers(client: TestClient) 
     )
     assert missing_status_response.status_code == 404
     assert missing_status_response.json() == {"detail": "Device not found"}
+    assert client.get("/devices").json() == before_rejections
+    assert client.get("/alerts").json() == []
 
 
 def test_request_id_middleware_validates_and_echoes_request_ids(client: TestClient) -> None:
@@ -573,5 +745,69 @@ def test_offline_alert_is_created_only_on_online_to_offline_transition(client: T
     assert alerts[0]["message"] == f"Device {device_id} went offline."
     timestamp = datetime.fromisoformat(alerts[0]["timestamp"])
     assert timestamp.utcoffset() == timedelta(0)
+
+    invalid_response = client.patch(f"/devices/{device_id}/status", json={"status": "unknown"})
+    assert invalid_response.status_code == 422
+    assert client.get(f"/devices/{device_id}").json()["status"] == "offline"
+    assert len(client.get("/alerts").json()) == 1
+
+    assert client.patch(f"/devices/{device_id}/status", json={"status": "online"}).json()["status"] == "online"
+    assert len(client.get("/alerts").json()) == 1
+    assert client.patch(f"/devices/{device_id}/status", json={"status": "offline"}).json()["status"] == "offline"
+    assert len(client.get("/alerts").json()) == 2
+
+
+def test_concurrent_offline_updates_create_one_alert(client: TestClient) -> None:
+    created = client.post("/devices", json={
+        "device_id": "CONCURRENT-STATUS", "name": "Concurrent Device",
+        "device_type": "Firewall", "ip_address": "192.0.2.13",
+    })
+    assert created.status_code == 201
+    barrier = Barrier(2, timeout=5)
+
+    def mark_offline() -> int:
+        barrier.wait()
+        return client.patch("/devices/CONCURRENT-STATUS/status", json={"status": " offline "}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(mark_offline)
+        second = executor.submit(mark_offline)
+        assert [first.result(), second.result()] == [200, 200]
+
+    assert client.get("/devices/CONCURRENT-STATUS").json() == {**created.json(), "status": "offline"}
+    assert len(client.get("/alerts").json()) == 1
+    assert client.patch("/devices/CONCURRENT-STATUS/status", json={"status": "offline"}).status_code == 200
+    assert len(client.get("/alerts").json()) == 1
+
+
+def test_status_update_logs_include_request_id(client: TestClient) -> None:
+    created = client.post(
+        "/devices",
+        json={"device_id": "RTR-TRACE", "name": "Traced Router", "device_type": "router", "ip_address": "192.0.2.12"},
+    )
+    assert created.status_code == 201
+    handler = next(
+        handler
+        for handler in logging.getLogger("app").handlers
+        if getattr(handler, "_netpulse_structlog_handler", False)
+    )
+    previous_stream = handler.stream
+    output_stream = io.StringIO()
+    handler.setStream(output_stream)
+    try:
+        response = client.patch(
+            "/devices/RTR-TRACE/status",
+            headers={"X-Request-ID": "status-trace-1"},
+            json={"status": "offline"},
+        )
+        assert response.status_code == 200
+        assert response.headers["X-Request-ID"] == "status-trace-1"
+        events = [json.loads(line) for line in output_stream.getvalue().splitlines() if line.strip()]
+        assert {event["event"] for event in events} >= {
+            "offline_alert_created", "device_status_changed", "request_completed",
+        }
+        assert all(event["request_id"] == "status-trace-1" for event in events)
+    finally:
+        handler.setStream(previous_stream)
 
 

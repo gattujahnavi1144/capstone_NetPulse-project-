@@ -1,12 +1,15 @@
 from collections.abc import Iterator
 from datetime import datetime, timezone
+import sqlite3
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.database import Base, get_session
 from app.db.models import AlertRow, DeviceRow
+from app.db.migrate_name_uniqueness import NameConflictsError, main as migration_main, migrate_name_uniqueness
 from app.models import AlertResponse, DeviceResponse
 from app.repositories.sqlalchemy_device_repository import SqlAlchemyDeviceRepository
 from app.services.device_service import DeviceService
@@ -50,6 +53,125 @@ def test_device_repository_methods(repository: SqlAlchemyDeviceRepository) -> No
     assert deleted.status == "offline"
     assert repository.get_device(device.device_id) is None
     assert repository.list_devices() == []
+
+
+@pytest.mark.parametrize("name", ["Branch Router", "branch router", "  Branch Router  ", "\tBRANCH ROUTER\n"])
+def test_database_rejects_normalized_duplicate_names(tmp_path, name: str) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'unique-names.db'}")
+    try:
+        Base.metadata.create_all(bind=engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO devices VALUES (?, ?, ?, ?, ?)",
+                ("original", "Branch Router", "Firewall", "192.0.2.1", "online"),
+            )
+        with pytest.raises(IntegrityError, match="uq_devices_normalized_name"):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO devices VALUES (?, ?, ?, ?, ?)",
+                    ("duplicate", name, "Firewall", "192.0.2.2", "online"),
+                )
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql("SELECT device_id, name FROM devices").all() == [
+                ("original", "Branch Router"),
+            ]
+    finally:
+        engine.dispose()
+
+
+def test_external_sqlite_writes_cannot_bypass_name_index(tmp_path) -> None:
+    database = tmp_path / "external-writes.db"
+    engine = create_engine(f"sqlite:///{database}")
+    try:
+        Base.metadata.create_all(bind=engine)
+    finally:
+        engine.dispose()
+    with sqlite3.connect(database) as connection:
+        statement = "INSERT INTO devices VALUES (?, ?, ?, ?, ?)"
+        original = ("first", "Branch Router", "Firewall", "192.0.2.1", "online")
+        with pytest.raises(sqlite3.OperationalError, match="function"):
+            connection.execute(statement, original)
+        connection.create_function("netpulse_name_key", 1, lambda name: name.strip().casefold(), deterministic=True)
+        connection.execute(statement, original)
+        with pytest.raises(sqlite3.IntegrityError, match="uq_devices_normalized_name"):
+            connection.execute(statement, ("second", " branch router ", "Firewall", "192.0.2.2", "online"))
+        assert connection.execute("SELECT device_id FROM devices").fetchall() == [("first",)]
+
+
+def test_database_guards_updates_and_ids_but_allows_shared_types(tmp_path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'unique-updates.db'}")
+    try:
+        Base.metadata.create_all(bind=engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO devices VALUES (?, ?, ?, ?, ?)",
+                [("first", "Stra\u00dfe", "Firewall", "192.0.2.1", "online"),
+                 ("second", "Other Device", "Firewall", "192.0.2.2", "online")],
+            )
+        with pytest.raises(IntegrityError, match="uq_devices_normalized_name"):
+            with engine.begin() as connection:
+                connection.exec_driver_sql("UPDATE devices SET name = ' STRASSE ' WHERE device_id = 'second'")
+        with pytest.raises(IntegrityError, match="devices.device_id"):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO devices VALUES (?, ?, ?, ?, ?)",
+                    ("first", "Unique Name", "Firewall", "192.0.2.3", "online"),
+                )
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql("SELECT name FROM devices ORDER BY device_id").scalars().all() == [
+                "Stra\u00dfe", "Other Device",
+            ]
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("conflicting", [False, True])
+def test_name_migration_preserves_legacy_records(tmp_path, monkeypatch, capsys, conflicting: bool) -> None:
+    database = tmp_path / "legacy inventory.db"
+    engine = create_engine(f"sqlite:///{database}")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE devices (device_id VARCHAR(64) PRIMARY KEY, name VARCHAR(100) NOT NULL, "
+                "device_type VARCHAR(16) NOT NULL, ip_address VARCHAR(15) NOT NULL, status VARCHAR(16) NOT NULL)"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO devices VALUES (?, ?, ?, ?, ?)",
+                [("first", "Branch Router", "Firewall", "192.0.2.1", "online"),
+                 ("second", " branch router " if conflicting else "Other Router", "Firewall", "192.0.2.2", "offline")],
+            )
+        Base.metadata.create_all(bind=engine)
+        with engine.connect() as connection:
+            before = connection.exec_driver_sql("SELECT * FROM devices ORDER BY device_id").all()
+            assert "uq_devices_normalized_name" not in {
+                row[1] for row in connection.exec_driver_sql("PRAGMA index_list(devices)")
+            }
+        before_bytes = database.read_bytes()
+        command = ["migrate_name_uniqueness", "--database", str(database)]
+        monkeypatch.setattr("sys.argv", command)
+        assert migration_main() == (2 if conflicting else 0)
+        assert database.read_bytes() == before_bytes
+        assert "conflicts" in capsys.readouterr().out
+        if conflicting:
+            with pytest.raises(NameConflictsError) as error:
+                migrate_name_uniqueness(engine)
+            assert error.value.conflicts == {"branch router": ["first", "second"]}
+            assert database.read_bytes() == before_bytes
+        else:
+            migrate_name_uniqueness(engine)
+            migrate_name_uniqueness(engine)
+            with pytest.raises(IntegrityError, match="uq_devices_normalized_name"):
+                with engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        "INSERT INTO devices VALUES (?, ?, ?, ?, ?)",
+                        ("third", " BRANCH ROUTER ", "Firewall", "192.0.2.3", "online"),
+                    )
+        monkeypatch.setattr("sys.argv", [*command, "--apply"])
+        assert migration_main() == (2 if conflicting else 0)
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql("SELECT * FROM devices ORDER BY device_id").all() == before
+    finally:
+        engine.dispose()
 
 
 def test_alert_repository_methods_preserve_response_fields_and_utc(

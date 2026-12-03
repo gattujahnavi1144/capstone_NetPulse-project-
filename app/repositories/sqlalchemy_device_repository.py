@@ -1,6 +1,6 @@
 from datetime import timezone
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -103,7 +103,20 @@ class SqlAlchemyDeviceRepository:
         )
 
 
+# For API registrations and status updates, reserve SQLite's write lock before reads.
+# This keeps two requests from both passing the same name/status precheck and then
+# creating duplicate devices or alerts. Other write requests wait until the transaction
+# ends; get_session() owns commit/rollback, so this dependency must not commit early.
+# Read-only inventory requests do not acquire this explicit write reservation.
 def get_sqlalchemy_device_repository(
+    request: Request,
     session: Session = Depends(get_session, scope="function"),
 ) -> DeviceRepository:
+    is_registration = request.method == "POST" and request.url.path == "/devices"
+    is_status_update = (
+        request.method == "PATCH"
+        and request.scope["route"].path == "/devices/{device_id}/status"
+    )
+    if is_registration or is_status_update:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
     return SqlAlchemyDeviceRepository(session)

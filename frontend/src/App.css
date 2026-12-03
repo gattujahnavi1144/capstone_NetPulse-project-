@@ -10,8 +10,8 @@
   gap: 20px;
   padding: 0 32px;
   color: #f5f7f3;
-  background: #183c32;
-  border-bottom: 3px solid #c9d95c;
+  background: #173c50;
+  border-bottom: 3px solid #38b99a;
 }
 
 .brand {
@@ -28,8 +28,8 @@
   display: grid;
   place-items: center;
   border-radius: 6px;
-  color: #183c32;
-  background: #d3e56c;
+  color: #123d45;
+  background: #9ce8d3;
   font-size: 17px;
   font-weight: 800;
 }
@@ -67,7 +67,7 @@
 
 .connection-dot--success,
 .source-marker {
-  background: #c9d95c;
+  background: #63d8b2;
 }
 
 .connection-dot--error {
@@ -90,7 +90,7 @@
 
 .eyebrow {
   margin: 0 0 7px;
-  color: #557267;
+  color: #4a7387;
   font-size: 11px;
   font-weight: 750;
   text-transform: uppercase;
@@ -99,7 +99,7 @@
 .page-heading h1,
 .inventory-heading h2 {
   margin: 0;
-  color: #1c2b25;
+  color: #213549;
   font-weight: 650;
 }
 
@@ -134,18 +134,22 @@
 .summary-card {
   min-height: 143px;
   padding: 17px 19px;
-  border: 1px solid #dfe5df;
-  border-top: 3px solid #486b5b;
+  border: 1px solid #dae5ef;
+  border-top: 3px solid #527fcd;
   border-radius: 6px;
-  background: #fff;
+  background: #f0f6ff;
 }
 
 .summary-card--online {
-  border-top-color: #3b8c68;
+  border-color: #cfeae0;
+  border-top-color: #22a67e;
+  background: #edf9f4;
 }
 
 .summary-card--offline {
-  border-top-color: #c27742;
+  border-color: #f1dec8;
+  border-top-color: #d68a36;
+  background: #fff7ec;
 }
 
 .summary-topline {
@@ -160,10 +164,24 @@
   font-weight: 600;
 }
 
-.summary-index {
-  color: #98a39c;
-  font-family: var(--mono);
-  font-size: 11px;
+.summary-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: #315fad;
+  background: #dae8ff;
+}
+
+.summary-card--online .summary-icon {
+  color: #087c59;
+  background: #d4f1e4;
+}
+
+.summary-card--offline .summary-icon {
+  color: #a45b11;
+  background: #fbe4c5;
 }
 
 .summary-value {
@@ -303,6 +321,57 @@
   overflow-x: auto;
 }
 
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 19px;
+  border-top: 1px solid #e3e8e3;
+}
+
+.pagination-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 90px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #cfd8d1;
+  border-radius: 4px;
+  color: #315a4b;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.pagination-button:hover:not(:disabled) {
+  background: #edf9f4;
+}
+
+.pagination-button:focus-visible {
+  outline: 3px solid #c9d95c;
+  outline-offset: 2px;
+}
+
+.pagination-button:disabled {
+  color: #8d9992;
+  background: #f5f7f5;
+  cursor: not-allowed;
+}
+
+.page-indicator {
+  min-width: 52px;
+  text-align: center;
+  color: #52635b;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
 .device-table {
   width: 100%;
   min-width: 690px;
@@ -347,20 +416,30 @@
 }
 
 .type-label {
-  display: inline-block;
-  padding: 3px 8px;
-  border: 1px solid #dbe5e0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 90px;
+  padding: 5px 8px;
+  border: 1px solid #d9e5fb;
   border-radius: 4px;
-  color: #456357;
-  background: #f2f7f4;
+  color: #315fad;
+  background: #edf4ff;
   font-size: 11px;
+  font-weight: 650;
   text-transform: capitalize;
 }
 
+.type-label--switch {
+  color: #087c73;
+  border-color: #c8ebe5;
+  background: #e8f8f5;
+}
+
 .type-label--server {
-  color: #526a82;
-  border-color: #dce5ed;
-  background: #f3f7fa;
+  color: #9a5c1e;
+  border-color: #f3dfc5;
+  background: #fff6e8;
 }
 
 .status-label {
@@ -386,6 +465,26 @@
 
 .status-label--offline .status-dot {
   background: #d57b49;
+}
+
+.status-select {
+  padding: 5px 7px;
+  border: 1px solid #d5ded8;
+  border-radius: 4px;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.status-select:focus-visible {
+  outline: 2px solid #277856;
+  outline-offset: 2px;
+}
+
+.status-select:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 .state-message {
@@ -509,13 +608,17 @@
 }
 
 .add-device-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   padding: 8px 14px;
   color: #fff;
-  background: #236449;
+  background: #176f73;
 }
 
 .add-device-button:hover:not(:disabled) {
-  background: #194f39;
+  background: #10565a;
 }
 
 .add-device-button:focus-visible,
@@ -580,6 +683,8 @@
 
 .dialog-close {
   width: 38px;
+  display: inline-grid;
+  place-items: center;
   padding: 0;
   border-color: #dfe5df;
   color: #52635b;
