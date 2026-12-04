@@ -6,6 +6,7 @@ from app.events import create_offline_alert
 from app.logging_config import safe_device_id
 from app.models import (
     AlertResponse,
+    DeviceAnalyticsResponse,
     DeviceCreate,
     DeviceResponse,
     DeviceStatus,
@@ -33,6 +34,9 @@ class DeviceNotFoundError(Exception):
 class DeviceService:
     def __init__(self, repository: DeviceRepository) -> None:
         self._repository = repository
+
+    def get_analytics(self) -> DeviceAnalyticsResponse:
+        return self._repository.get_device_analytics()
 
     # Receive a schema-validated device and check business uniqueness before saving.
     # Check the supplied/generated ID first, then compare names using strip().casefold().
@@ -71,7 +75,8 @@ class DeviceService:
         if device_type is not None:
             normalized_type = device_type.strip().casefold()
             devices = [
-                device for device in devices
+                device
+                for device in devices
                 if device.device_type.strip().casefold() == normalized_type
             ]
         if search is not None:

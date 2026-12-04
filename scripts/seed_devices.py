@@ -8,11 +8,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.db import models as _models
 from app.db.database import Base, SessionLocal, engine
 from app.models import DeviceResponse
 from app.repositories.sqlalchemy_device_repository import SqlAlchemyDeviceRepository
-
 
 SEED_DEVICES: tuple[tuple[str, str, str, str], ...] = (
     ("Cisco-Core-Router-01", "router", "192.168.60.11", "online"),

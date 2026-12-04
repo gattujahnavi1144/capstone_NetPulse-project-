@@ -22,7 +22,9 @@ class DeviceRow(Base):
 # Protect both inserts and name updates while leaving device types reusable.
 # New tables receive this index through metadata creation. create_all() does not add it
 # to existing tables; those need the explicit migration, which refuses legacy conflicts.
-DEVICE_NAME_INDEX = Index("uq_devices_normalized_name", func.netpulse_name_key(DeviceRow.name), unique=True)
+DEVICE_NAME_INDEX = Index(
+    "uq_devices_normalized_name", func.netpulse_name_key(DeviceRow.name), unique=True
+)
 
 
 class AlertRow(Base):

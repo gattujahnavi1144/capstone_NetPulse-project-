@@ -1,18 +1,18 @@
 import asyncio
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
 import io
 import json
 import logging
 import re
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from threading import Barrier
 from unittest.mock import Mock
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
 import pytest
 import structlog
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -21,12 +21,12 @@ from app.main import create_app
 from app.models import DeviceResponse
 from app.repositories.device_repository import InMemoryDeviceRepository
 from app.routes.devices import get_device_service
-from app.services.probe import simulate_device_probe
 from app.services.device_service import (
     DeviceAlreadyExistsError,
     DeviceNotFoundError,
     DeviceService,
 )
+from app.services.probe import simulate_device_probe
 
 
 @pytest.fixture
@@ -95,14 +95,20 @@ def test_device_crud_flow(client: TestClient) -> None:
 def test_device_rejects_non_ipv4_address(client: TestClient) -> None:
     response = client.post(
         "/devices",
-        json={"name": "router-01", "device_type": "router", "ip_address": "2001:db8::1"},
+        json={
+            "name": "router-01",
+            "device_type": "router",
+            "ip_address": "2001:db8::1",
+        },
     )
     assert response.status_code == 422
 
 
 @pytest.mark.parametrize("field", ["name", "device_type", "ip_address", "status"])
 @pytest.mark.parametrize("value", ["", " \t\n ", None, 123, True, [], {}])
-def test_invalid_registration_fields_do_not_write(client: TestClient, field: str, value: object) -> None:
+def test_invalid_registration_fields_do_not_write(
+    client: TestClient, field: str, value: object
+) -> None:
     payload = {
         "device_id": "VALID-1",
         "name": "Existing Device",
@@ -121,7 +127,9 @@ def test_invalid_registration_fields_do_not_write(client: TestClient, field: str
 
 
 @pytest.mark.parametrize("field", ["name", "device_type", "ip_address"])
-def test_missing_registration_fields_do_not_write(client: TestClient, field: str) -> None:
+def test_missing_registration_fields_do_not_write(
+    client: TestClient, field: str
+) -> None:
     payload = {"name": "Device", "device_type": "Firewall", "ip_address": "192.0.2.1"}
     del payload[field]
     assert client.post("/devices", json=payload).status_code == 422
@@ -129,26 +137,33 @@ def test_missing_registration_fields_do_not_write(client: TestClient, field: str
     assert client.get("/alerts").json() == []
 
 
-@pytest.mark.parametrize("changes", [
-    {"name": "x" * 101},
-    {"device_type": "x" * 17},
-    {"device_id": ""},
-    {"device_id": 123},
-    {"device_id": "x" * 65},
-    {"ip_address": "999.1.1.1"},
-    {"ip_address": "2001:db8::1"},
-    {"status": "unknown"},
-    {"status": "ONLINE"},
-    {"unexpected": "value"},
-])
-def test_invalid_registration_values_do_not_write(client: TestClient, changes: dict) -> None:
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"name": "x" * 101},
+        {"device_type": "x" * 17},
+        {"device_id": ""},
+        {"device_id": 123},
+        {"device_id": "x" * 65},
+        {"ip_address": "999.1.1.1"},
+        {"ip_address": "2001:db8::1"},
+        {"status": "unknown"},
+        {"status": "ONLINE"},
+        {"unexpected": "value"},
+    ],
+)
+def test_invalid_registration_values_do_not_write(
+    client: TestClient, changes: dict
+) -> None:
     payload = {"name": "Device", "device_type": "Firewall", "ip_address": "192.0.2.1"}
     assert client.post("/devices", json={**payload, **changes}).status_code == 422
     assert client.get("/devices").json() == []
     assert client.get("/alerts").json() == []
 
 
-def test_registration_trims_values_and_preserves_id_contract(client: TestClient) -> None:
+def test_registration_trims_values_and_preserves_id_contract(
+    client: TestClient,
+) -> None:
     payload = {
         "device_id": "CUSTOM-RTR-1",
         "name": "  Branch Device  ",
@@ -159,25 +174,48 @@ def test_registration_trims_values_and_preserves_id_contract(client: TestClient)
     response = client.post("/devices", json=payload)
     assert response.status_code == 201
     assert response.json() == {key: value.strip() for key, value in payload.items()}
-    generated = client.post("/devices", json={
-        "name": "Another Device", "device_type": "firewall", "ip_address": "192.0.2.2",
-    })
+    generated = client.post(
+        "/devices",
+        json={
+            "name": "Another Device",
+            "device_type": "firewall",
+            "ip_address": "192.0.2.2",
+        },
+    )
     assert generated.status_code == 201
-    assert re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", generated.json()["device_id"])
+    assert re.fullmatch(
+        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", generated.json()["device_id"]
+    )
     assert generated.json()["status"] == "online"
     assert client.get("/devices/summary").json()["device_types"] == ["Firewall"]
 
 
-@pytest.mark.parametrize("body", [
-    {}, {"status": ""}, {"status": " \t "}, {"status": None},
-    {"status": 1}, {"status": True}, {"status": []}, {"status": {}},
-    {"status": "unknown"}, {"status": "OFFLINE"},
-    {"status": "offline", "name": "Changed"},
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"status": ""},
+        {"status": " \t "},
+        {"status": None},
+        {"status": 1},
+        {"status": True},
+        {"status": []},
+        {"status": {}},
+        {"status": "unknown"},
+        {"status": "OFFLINE"},
+        {"status": "offline", "name": "Changed"},
+    ],
+)
 def test_invalid_status_updates_do_not_write(client: TestClient, body: dict) -> None:
-    created = client.post("/devices", json={
-        "device_id": "RTR-1", "name": "Device", "device_type": "Firewall", "ip_address": "192.0.2.1",
-    })
+    created = client.post(
+        "/devices",
+        json={
+            "device_id": "RTR-1",
+            "name": "Device",
+            "device_type": "Firewall",
+            "ip_address": "192.0.2.1",
+        },
+    )
     assert created.status_code == 201
     response = client.patch("/devices/RTR-1/status", json=body)
     assert response.status_code == 422
@@ -185,10 +223,18 @@ def test_invalid_status_updates_do_not_write(client: TestClient, body: dict) -> 
     assert client.get("/alerts").json() == []
 
 
-@pytest.mark.parametrize("duplicate_name", [
-    "Branch Firewall", "branch firewall", "  Branch Firewall  ", "\tBRANCH FIREWALL\n",
-])
-def test_custom_types_and_duplicate_names(client: TestClient, duplicate_name: str) -> None:
+@pytest.mark.parametrize(
+    "duplicate_name",
+    [
+        "Branch Firewall",
+        "branch firewall",
+        "  Branch Firewall  ",
+        "\tBRANCH FIREWALL\n",
+    ],
+)
+def test_custom_types_and_duplicate_names(
+    client: TestClient, duplicate_name: str
+) -> None:
     first = {
         "device_id": "custom-1",
         "name": "Branch Firewall",
@@ -200,10 +246,17 @@ def test_custom_types_and_duplicate_names(client: TestClient, duplicate_name: st
     assert created.json()["device_type"] == "Firewall"
     assert client.get("/devices/custom-1").json()["device_type"] == "Firewall"
 
-    second = {**first, "device_id": "custom-2", "name": "Other Firewall", "device_type": "firewall"}
+    second = {
+        **first,
+        "device_id": "custom-2",
+        "name": "Other Firewall",
+        "device_type": "firewall",
+    }
     assert client.post("/devices", json=second).status_code == 201
     before_duplicate = client.get("/devices").json()
-    duplicate = client.post("/devices", json={**first, "device_id": "custom-3", "name": duplicate_name})
+    duplicate = client.post(
+        "/devices", json={**first, "device_id": "custom-3", "name": duplicate_name}
+    )
     assert duplicate.status_code == 409
     assert duplicate.json() == {"detail": "Device name already exists"}
     assert client.get("/devices").json() == before_duplicate
@@ -213,29 +266,45 @@ def test_custom_types_and_duplicate_names(client: TestClient, duplicate_name: st
 
 
 @pytest.mark.parametrize("duplicate_id", [False, True])
-def test_database_conflicts_use_existing_response(client: TestClient, monkeypatch, duplicate_id: bool) -> None:
+def test_database_conflicts_use_existing_response(
+    client: TestClient, monkeypatch, duplicate_id: bool
+) -> None:
     payload = {
-        "device_id": "original-id", "name": "Branch Router", "device_type": "Firewall",
+        "device_id": "original-id",
+        "name": "Branch Router",
+        "device_type": "Firewall",
         "ip_address": "192.0.2.44",
     }
     created = client.post("/devices", json=payload)
     assert created.status_code == 201
-    monkeypatch.setattr(DeviceService, "register", lambda self, device: self._repository.add_device(device))
+    monkeypatch.setattr(
+        DeviceService,
+        "register",
+        lambda self, device: self._repository.add_device(device),
+    )
     response = client.post(
         "/devices",
         headers={"X-Request-ID": "database-conflict"},
-        json={**payload,
-              "device_id": "original-id" if duplicate_id else "other-id",
-              "name": "Different name" if duplicate_id else " branch router "},
+        json={
+            **payload,
+            "device_id": "original-id" if duplicate_id else "other-id",
+            "name": "Different name" if duplicate_id else " branch router ",
+        },
     )
     assert response.status_code == 409
-    assert response.json() == {"detail": "Device already exists" if duplicate_id else "Device name already exists"}
+    assert response.json() == {
+        "detail": "Device already exists"
+        if duplicate_id
+        else "Device name already exists"
+    }
     assert response.headers["X-Request-ID"] == "database-conflict"
     assert client.get("/devices").json() == [created.json()]
     assert client.get("/alerts").json() == []
 
 
-def test_concurrent_duplicate_names_do_not_create_two_devices(client: TestClient) -> None:
+def test_concurrent_duplicate_names_do_not_create_two_devices(
+    client: TestClient,
+) -> None:
     barrier = Barrier(2, timeout=5)
 
     def register_device(device_id: str, name: str) -> int:
@@ -262,7 +331,11 @@ def test_concurrent_duplicate_names_do_not_create_two_devices(client: TestClient
 def test_invalid_custom_type_is_rejected(client: TestClient, device_type: str) -> None:
     response = client.post(
         "/devices",
-        json={"name": "Example", "device_type": device_type, "ip_address": "192.0.2.42"},
+        json={
+            "name": "Example",
+            "device_type": device_type,
+            "ip_address": "192.0.2.42",
+        },
     )
     assert response.status_code == 422
 
@@ -278,7 +351,9 @@ def test_domain_errors_are_mapped_by_app_exception_handlers(client: TestClient) 
     assert client.post("/devices", json=payload).status_code == 201
     before_rejections = client.get("/devices").json()
 
-    duplicate_response = client.post("/devices", json={**payload, "name": "Different name"})
+    duplicate_response = client.post(
+        "/devices", json={**payload, "name": "Different name"}
+    )
     assert duplicate_response.status_code == 409
     assert duplicate_response.json() == {"detail": "Device already exists"}
 
@@ -296,7 +371,9 @@ def test_domain_errors_are_mapped_by_app_exception_handlers(client: TestClient) 
     assert client.get("/alerts").json() == []
 
 
-def test_request_id_middleware_validates_and_echoes_request_ids(client: TestClient) -> None:
+def test_request_id_middleware_validates_and_echoes_request_ids(
+    client: TestClient,
+) -> None:
     valid_response = client.get(
         "/health",
         headers={"X-Request-ID": "lab-trace-201"},
@@ -331,7 +408,9 @@ def test_request_ids_are_reflected_in_rendered_json_logs(
         output = output_stream.getvalue()
         output_stream.seek(0)
         output_stream.truncate(0)
-        return output, [json.loads(line) for line in output.splitlines() if line.strip()]
+        return output, [
+            json.loads(line) for line in output.splitlines() if line.strip()
+        ]
 
     try:
         generated_response = client.get("/health")
@@ -342,7 +421,7 @@ def test_request_ids_are_reflected_in_rendered_json_logs(
         assert generated_events[0]["event"] == "request_completed"
         assert generated_events[0]["level"] == "info"
         assert generated_events[0]["request_id"] == generated_request_id
-        datetime.fromisoformat(str(generated_events[0]["timestamp"]).replace("Z", "+00:00"))
+        datetime.fromisoformat(str(generated_events[0]["timestamp"]))
 
         supplied_response = client.get(
             "/devices/UNKNOWN?token=DO-NOT-LOG",
@@ -359,7 +438,7 @@ def test_request_ids_are_reflected_in_rendered_json_logs(
             assert event["request_id"] == "lab-trace-201"
             expected_level = "warning" if event["event"] == "domain_error" else "info"
             assert event["level"] == expected_level
-            datetime.fromisoformat(str(event["timestamp"]).replace("Z", "+00:00"))
+            datetime.fromisoformat(str(event["timestamp"]))
         completion = next(
             event for event in supplied_events if event["event"] == "request_completed"
         )
@@ -378,7 +457,7 @@ def test_request_ids_are_reflected_in_rendered_json_logs(
         assert invalid_events[0]["event"] == "request_completed"
         assert invalid_events[0]["request_id"] == invalid_request_id
         assert invalid_events[0]["level"] == "info"
-        datetime.fromisoformat(str(invalid_events[0]["timestamp"]).replace("Z", "+00:00"))
+        datetime.fromisoformat(str(invalid_events[0]["timestamp"]))
         assert "DO-NOT-LOG" not in generated_output
     finally:
         handler.setStream(previous_stream)
@@ -415,7 +494,10 @@ def test_handled_domain_error_logs_warning_and_one_completed_event(
     )
     logger.exception.assert_not_called()
     logger.info.assert_called_once()
-    completed_event, completed_fields = logger.info.call_args.args[0], logger.info.call_args.kwargs
+    completed_event, completed_fields = (
+        logger.info.call_args.args[0],
+        logger.info.call_args.kwargs,
+    )
     assert completed_event == "request_completed"
     assert completed_fields == {
         "method": "GET",
@@ -476,7 +558,7 @@ def test_unexpected_error_is_logged_and_reraised_with_one_completion_event(
 
     client.app.dependency_overrides[get_device_service] = lambda: UnexpectedService()
 
-    with pytest.raises(Exception):
+    with pytest.raises(RuntimeError):
         client.get(
             "/devices/RTR-101?token=must-not-be-logged",
             headers={"X-Request-ID": "lab-trace-500"},
@@ -540,9 +622,100 @@ def test_health_endpoint(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_device_summary_counts_statuses_and_sorts_unique_types(client: TestClient) -> None:
+def test_device_analytics_handles_empty_database(client: TestClient) -> None:
+    response = client.get("/analytics/devices")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_devices": 0,
+        "online_devices": 0,
+        "offline_devices": 0,
+        "device_counts_by_type": [],
+        "device_counts_by_status": [],
+        "device_counts_by_type_and_status": [],
+        "total_alerts": 0,
+        "alerts_per_device": [],
+        "repeated_alert_devices": [],
+        "latest_alerts": [],
+    }
+
+
+def test_device_analytics_groups_joins_and_does_not_write(client: TestClient) -> None:
     devices = [
-        {"device_id": "RTR-101", "name": "router-a", "device_type": "router", "ip_address": "192.0.2.1"},
+        ("RTR-AN-1", "Analytics Router", "Firewall"),
+        ("RTR-AN-2", "Standby Router", "firewall"),
+        ("SWT-AN-1", "Analytics Switch", "switch"),
+    ]
+    for device_id, name, device_type in devices:
+        response = client.post(
+            "/devices",
+            json={
+                "device_id": device_id,
+                "name": name,
+                "device_type": device_type,
+                "ip_address": "192.0.2.80",
+            },
+        )
+        assert response.status_code == 201
+
+    for status_value in ("offline", "online", "offline"):
+        assert client.patch(
+            "/devices/RTR-AN-1/status", json={"status": status_value}
+        ).status_code == 200
+    assert client.patch(
+        "/devices/SWT-AN-1/status", json={"status": "offline"}
+    ).status_code == 200
+
+    before_devices = client.get("/devices").json()
+    before_alerts = client.get("/alerts").json()
+    response = client.get("/analytics/devices")
+
+    assert response.status_code == 200
+    analytics = response.json()
+    assert analytics["total_devices"] == 3
+    assert analytics["online_devices"] == 1
+    assert analytics["offline_devices"] == 2
+    assert analytics["device_counts_by_type"] == [
+        {"device_type": "Firewall", "device_count": 2},
+        {"device_type": "switch", "device_count": 1},
+    ]
+    assert analytics["device_counts_by_status"] == [
+        {"status": "offline", "device_count": 2},
+        {"status": "online", "device_count": 1},
+    ]
+    assert analytics["device_counts_by_type_and_status"] == [
+        {"device_type": "Firewall", "status": "offline", "device_count": 1},
+        {"device_type": "Firewall", "status": "online", "device_count": 1},
+        {"device_type": "switch", "status": "offline", "device_count": 1},
+    ]
+    assert analytics["total_alerts"] == 3
+    assert {
+        item["device_id"]: item["alert_count"]
+        for item in analytics["alerts_per_device"]
+    } == {"RTR-AN-1": 2, "RTR-AN-2": 0, "SWT-AN-1": 1}
+    assert [item["device_id"] for item in analytics["repeated_alert_devices"]] == [
+        "RTR-AN-1"
+    ]
+    assert [item["alert_id"] for item in analytics["latest_alerts"]] == [3, 2, 1]
+    assert [item["device_id"] for item in analytics["latest_alerts"]] == [
+        "SWT-AN-1",
+        "RTR-AN-1",
+        "RTR-AN-1",
+    ]
+    assert client.get("/devices").json() == before_devices
+    assert client.get("/alerts").json() == before_alerts
+
+
+def test_device_summary_counts_statuses_and_sorts_unique_types(
+    client: TestClient,
+) -> None:
+    devices = [
+        {
+            "device_id": "RTR-101",
+            "name": "router-a",
+            "device_type": "router",
+            "ip_address": "192.0.2.1",
+        },
         {
             "device_id": "SWT-101",
             "name": "switch-a",
@@ -550,7 +723,12 @@ def test_device_summary_counts_statuses_and_sorts_unique_types(client: TestClien
             "ip_address": "192.0.2.2",
             "status": "offline",
         },
-        {"device_id": "RTR-102", "name": "router-b", "device_type": "router", "ip_address": "192.0.2.3"},
+        {
+            "device_id": "RTR-102",
+            "name": "router-b",
+            "device_type": "router",
+            "ip_address": "192.0.2.3",
+        },
     ]
     for device in devices:
         response = client.post("/devices", json=device)
@@ -599,19 +777,18 @@ def test_device_list_filters_search_sort_and_pagination(client: TestClient) -> N
         "RTR-102",
         "SW-103",
     ]
-    assert [device["device_id"] for device in client.get("/devices?status=offline").json()] == [
-        "SW-103"
-    ]
+    assert [
+        device["device_id"] for device in client.get("/devices?status=offline").json()
+    ] == ["SW-103"]
     assert [
         device["device_id"]
         for device in client.get("/devices?device_type=router").json()
     ] == ["RTR-101", "RTR-102"]
-    assert [device["device_id"] for device in client.get("/devices?search=BRANCH").json()] == [
-        "RTR-101"
-    ]
     assert [
-        device["device_id"]
-        for device in client.get("/devices?limit=1&offset=1").json()
+        device["device_id"] for device in client.get("/devices?search=BRANCH").json()
+    ] == ["RTR-101"]
+    assert [
+        device["device_id"] for device in client.get("/devices?limit=1&offset=1").json()
     ] == ["RTR-102"]
     assert [
         device["device_id"] for device in client.get("/devices?offset=1").json()
@@ -624,7 +801,9 @@ def test_device_list_rejects_invalid_pagination(client: TestClient) -> None:
         assert response.status_code == 422
 
 
-def test_simulated_probe_is_deterministic_and_has_no_side_effects(client: TestClient) -> None:
+def test_simulated_probe_is_deterministic_and_has_no_side_effects(
+    client: TestClient,
+) -> None:
     response = client.post(
         "/devices",
         json={
@@ -660,7 +839,9 @@ def test_probe_missing_device_returns_not_found(client: TestClient) -> None:
     assert response.json() == {"detail": "Device not found"}
 
 
-def test_openapi_includes_model_examples_and_error_responses(client: TestClient) -> None:
+def test_openapi_includes_model_examples_and_error_responses(
+    client: TestClient,
+) -> None:
     openapi = client.get("/openapi.json").json()
 
     device_example = openapi["components"]["schemas"]["DeviceCreate"]["examples"][0]
@@ -712,16 +893,24 @@ def test_service_register_errors_and_missing_device() -> None:
         service.get(uuid4())
 
 
-def test_offline_alert_is_created_only_on_online_to_offline_transition(client: TestClient) -> None:
+def test_offline_alert_is_created_only_on_online_to_offline_transition(
+    client: TestClient,
+) -> None:
     created_response = client.post(
         "/devices",
-        json={"name": "router-online", "device_type": "router", "ip_address": "192.0.2.10"},
+        json={
+            "name": "router-online",
+            "device_type": "router",
+            "ip_address": "192.0.2.10",
+        },
     )
     assert created_response.status_code == 201
     device_id = created_response.json()["device_id"]
 
     for _ in range(2):
-        response = client.patch(f"/devices/{device_id}/status", json={"status": "offline"})
+        response = client.patch(
+            f"/devices/{device_id}/status", json={"status": "offline"}
+        )
         assert response.status_code == 200
 
     initial_offline_response = client.post(
@@ -746,44 +935,76 @@ def test_offline_alert_is_created_only_on_online_to_offline_transition(client: T
     timestamp = datetime.fromisoformat(alerts[0]["timestamp"])
     assert timestamp.utcoffset() == timedelta(0)
 
-    invalid_response = client.patch(f"/devices/{device_id}/status", json={"status": "unknown"})
+    invalid_response = client.patch(
+        f"/devices/{device_id}/status", json={"status": "unknown"}
+    )
     assert invalid_response.status_code == 422
     assert client.get(f"/devices/{device_id}").json()["status"] == "offline"
     assert len(client.get("/alerts").json()) == 1
 
-    assert client.patch(f"/devices/{device_id}/status", json={"status": "online"}).json()["status"] == "online"
+    assert (
+        client.patch(f"/devices/{device_id}/status", json={"status": "online"}).json()[
+            "status"
+        ]
+        == "online"
+    )
     assert len(client.get("/alerts").json()) == 1
-    assert client.patch(f"/devices/{device_id}/status", json={"status": "offline"}).json()["status"] == "offline"
+    assert (
+        client.patch(f"/devices/{device_id}/status", json={"status": "offline"}).json()[
+            "status"
+        ]
+        == "offline"
+    )
     assert len(client.get("/alerts").json()) == 2
 
 
 def test_concurrent_offline_updates_create_one_alert(client: TestClient) -> None:
-    created = client.post("/devices", json={
-        "device_id": "CONCURRENT-STATUS", "name": "Concurrent Device",
-        "device_type": "Firewall", "ip_address": "192.0.2.13",
-    })
+    created = client.post(
+        "/devices",
+        json={
+            "device_id": "CONCURRENT-STATUS",
+            "name": "Concurrent Device",
+            "device_type": "Firewall",
+            "ip_address": "192.0.2.13",
+        },
+    )
     assert created.status_code == 201
     barrier = Barrier(2, timeout=5)
 
     def mark_offline() -> int:
         barrier.wait()
-        return client.patch("/devices/CONCURRENT-STATUS/status", json={"status": " offline "}).status_code
+        return client.patch(
+            "/devices/CONCURRENT-STATUS/status", json={"status": " offline "}
+        ).status_code
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         first = executor.submit(mark_offline)
         second = executor.submit(mark_offline)
         assert [first.result(), second.result()] == [200, 200]
 
-    assert client.get("/devices/CONCURRENT-STATUS").json() == {**created.json(), "status": "offline"}
+    assert client.get("/devices/CONCURRENT-STATUS").json() == {
+        **created.json(),
+        "status": "offline",
+    }
     assert len(client.get("/alerts").json()) == 1
-    assert client.patch("/devices/CONCURRENT-STATUS/status", json={"status": "offline"}).status_code == 200
+    assert (
+        client.patch(
+            "/devices/CONCURRENT-STATUS/status", json={"status": "offline"}
+        ).status_code
+        == 200
+    )
     assert len(client.get("/alerts").json()) == 1
 
 
 def test_status_update_logs_include_request_id(client: TestClient) -> None:
     created = client.post(
         "/devices",
-        json={"device_id": "RTR-TRACE", "name": "Traced Router", "device_type": "router", "ip_address": "192.0.2.12"},
+        json={
+            "device_id": "RTR-TRACE",
+            "name": "Traced Router",
+            "device_type": "router",
+            "ip_address": "192.0.2.12",
+        },
     )
     assert created.status_code == 201
     handler = next(
@@ -802,12 +1023,16 @@ def test_status_update_logs_include_request_id(client: TestClient) -> None:
         )
         assert response.status_code == 200
         assert response.headers["X-Request-ID"] == "status-trace-1"
-        events = [json.loads(line) for line in output_stream.getvalue().splitlines() if line.strip()]
+        events = [
+            json.loads(line)
+            for line in output_stream.getvalue().splitlines()
+            if line.strip()
+        ]
         assert {event["event"] for event in events} >= {
-            "offline_alert_created", "device_status_changed", "request_completed",
+            "offline_alert_created",
+            "device_status_changed",
+            "request_completed",
         }
         assert all(event["request_id"] == "status-trace-1" for event in events)
     finally:
         handler.setStream(previous_stream)
-
-

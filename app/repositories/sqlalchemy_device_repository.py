@@ -1,12 +1,22 @@
-from datetime import timezone
+from datetime import UTC
 
 from fastapi import Depends, Request
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.database import get_session
 from app.db.models import AlertRow, DeviceRow
-from app.models import AlertResponse, DeviceResponse, DeviceStatus
+from app.models import (
+    AlertResponse,
+    DeviceAlertCount,
+    DeviceAnalyticsResponse,
+    DeviceResponse,
+    DeviceStatus,
+    DeviceStatusCount,
+    DeviceTypeCount,
+    DeviceTypeStatusCount,
+    LatestDeviceAlert,
+)
 from app.repositories.contracts import DeviceRepository
 
 
@@ -51,9 +61,9 @@ class SqlAlchemyDeviceRepository:
     def save_alert(self, alert: AlertResponse) -> AlertResponse:
         timestamp = alert.timestamp
         if timestamp.tzinfo is None:
-            timestamp = timestamp.replace(tzinfo=timezone.utc)
+            timestamp = timestamp.replace(tzinfo=UTC)
         else:
-            timestamp = timestamp.astimezone(timezone.utc)
+            timestamp = timestamp.astimezone(UTC)
 
         row = AlertRow(
             device_id=alert.device_id,
@@ -64,10 +74,162 @@ class SqlAlchemyDeviceRepository:
         return self._to_alert_response(row)
 
     def list_alerts(self) -> list[AlertResponse]:
-        rows = self._session.scalars(
-            select(AlertRow).order_by(AlertRow.alert_id)
-        ).all()
+        rows = self._session.scalars(select(AlertRow).order_by(AlertRow.alert_id)).all()
         return [self._to_alert_response(row) for row in rows]
+
+    def get_device_analytics(self) -> DeviceAnalyticsResponse:
+        totals = self._session.execute(
+            select(
+                func.count(DeviceRow.device_id),
+                func.coalesce(
+                    func.sum(case((DeviceRow.status == "online", 1), else_=0)), 0
+                ),
+                func.coalesce(
+                    func.sum(case((DeviceRow.status == "offline", 1), else_=0)), 0
+                ),
+            )
+        ).one()
+
+        type_key = func.netpulse_name_key(DeviceRow.device_type)
+        type_rows = self._session.execute(
+            select(
+                func.min(func.trim(DeviceRow.device_type)),
+                func.count(DeviceRow.device_id),
+            )
+            .group_by(type_key)
+            .order_by(type_key)
+        ).all()
+        status_rows = self._session.execute(
+            select(DeviceRow.status, func.count(DeviceRow.device_id))
+            .group_by(DeviceRow.status)
+            .order_by(DeviceRow.status)
+        ).all()
+        type_labels = (
+            select(
+                type_key.label("type_key"),
+                func.min(func.trim(DeviceRow.device_type)).label("device_type"),
+            )
+            .group_by(type_key)
+            .subquery()
+        )
+        type_status_rows = self._session.execute(
+            select(
+                type_labels.c.device_type,
+                DeviceRow.status,
+                func.count(DeviceRow.device_id),
+            )
+            .join(type_labels, type_labels.c.type_key == type_key)
+            .where(
+                and_(
+                    type_key != "",
+                    or_(DeviceRow.status == "online", DeviceRow.status == "offline"),
+                )
+            )
+            .group_by(type_labels.c.type_key, type_labels.c.device_type, DeviceRow.status)
+            .order_by(type_labels.c.type_key, DeviceRow.status)
+        ).all()
+
+        alert_count = func.count(AlertRow.alert_id)
+        per_device_rows = self._session.execute(
+            select(
+                DeviceRow.device_id,
+                DeviceRow.name,
+                DeviceRow.device_type,
+                DeviceRow.status,
+                alert_count,
+            )
+            .select_from(DeviceRow)
+            .outerjoin(AlertRow, AlertRow.device_id == DeviceRow.device_id)
+            .group_by(DeviceRow.device_id)
+            .order_by(DeviceRow.device_id)
+        ).all()
+        repeated_rows = self._session.execute(
+            select(
+                DeviceRow.device_id,
+                DeviceRow.name,
+                DeviceRow.device_type,
+                DeviceRow.status,
+                alert_count,
+            )
+            .select_from(DeviceRow)
+            .join(AlertRow, AlertRow.device_id == DeviceRow.device_id)
+            .group_by(DeviceRow.device_id)
+            .having(alert_count >= 2)
+            .order_by(alert_count.desc(), DeviceRow.device_id)
+        ).all()
+
+        latest_alert_ids = (
+            select(AlertRow.alert_id)
+            .order_by(AlertRow.timestamp.desc(), AlertRow.alert_id.desc())
+            .limit(10)
+            .subquery()
+        )
+        latest_rows = self._session.execute(
+            select(
+                AlertRow.alert_id,
+                AlertRow.device_id,
+                DeviceRow.name,
+                AlertRow.message,
+                AlertRow.timestamp,
+            )
+            .join(latest_alert_ids, latest_alert_ids.c.alert_id == AlertRow.alert_id)
+            .outerjoin(DeviceRow, DeviceRow.device_id == AlertRow.device_id)
+            .order_by(AlertRow.timestamp.desc(), AlertRow.alert_id.desc())
+        ).all()
+
+        return DeviceAnalyticsResponse(
+            total_devices=totals[0],
+            online_devices=totals[1],
+            offline_devices=totals[2],
+            device_counts_by_type=[
+                DeviceTypeCount(device_type=row[0], device_count=row[1])
+                for row in type_rows
+            ],
+            device_counts_by_status=[
+                DeviceStatusCount(status=row[0], device_count=row[1])
+                for row in status_rows
+            ],
+            device_counts_by_type_and_status=[
+                DeviceTypeStatusCount(
+                    device_type=row[0], status=row[1], device_count=row[2]
+                )
+                for row in type_status_rows
+            ],
+            total_alerts=self._session.scalar(
+                select(func.count(AlertRow.alert_id))
+            )
+            or 0,
+            alerts_per_device=[
+                DeviceAlertCount(
+                    device_id=row[0],
+                    name=row[1],
+                    device_type=row[2],
+                    status=row[3],
+                    alert_count=row[4],
+                )
+                for row in per_device_rows
+            ],
+            repeated_alert_devices=[
+                DeviceAlertCount(
+                    device_id=row[0],
+                    name=row[1],
+                    device_type=row[2],
+                    status=row[3],
+                    alert_count=row[4],
+                )
+                for row in repeated_rows
+            ],
+            latest_alerts=[
+                LatestDeviceAlert(
+                    alert_id=row[0],
+                    device_id=row[1],
+                    device_name=row[2],
+                    message=row[3],
+                    timestamp=row[4],
+                )
+                for row in latest_rows
+            ],
+        )
 
     def delete_device(self, device_id: str) -> DeviceResponse | None:
         row = self._session.scalar(
@@ -93,9 +255,9 @@ class SqlAlchemyDeviceRepository:
     def _to_alert_response(row: AlertRow) -> AlertResponse:
         timestamp = row.timestamp
         if timestamp.tzinfo is None:
-            timestamp = timestamp.replace(tzinfo=timezone.utc)
+            timestamp = timestamp.replace(tzinfo=UTC)
         else:
-            timestamp = timestamp.astimezone(timezone.utc)
+            timestamp = timestamp.astimezone(UTC)
         return AlertResponse(
             device_id=row.device_id,
             message=row.message,

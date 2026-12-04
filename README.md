@@ -46,6 +46,12 @@ Use the status selector in a device row to mark it online or offline. An online-
 
 API status updates acquire a SQLite write reservation before reading the current status. Concurrent requests therefore cannot create duplicate alerts for the same transition. Device and alert writes commit or roll back together in the existing request transaction.
 
+## Device analytics
+
+`GET /analytics/devices` is a read-only endpoint returning device totals, counts grouped by type/status, total alerts, alerts per device (including zero-alert devices), devices with at least two alerts, and the ten latest alerts. Alert-to-device joins use `alerts.device_id` because the current SQLite schema has no declared foreign key. Latest alerts retain a null device name if an orphan alert is present; analytics does not alter records.
+
+For a reversible Hands-on 7 alert demo, back up `netpulse.db` first, then run `python -m scripts.seed_demo_alerts --database netpulse.db`. The seed adds only alerts marked `[DEMO H7 ALERT ANALYTICS]`, references existing devices, and skips markers already present on reruns. Remove only those demo alerts with `python -m scripts.seed_demo_alerts --database netpulse.db --cleanup-demo`.
+
 ## Runtime model
 
 Uvicorn is the ASGI server, and FastAPI is the ASGI application it runs. ASGI supports async endpoints such as the simulated probe. In this small lab, the async probe endpoint performs a synchronous SQLAlchemy lookup before awaiting the simulation; a synchronous database call can block the event loop. For production, prefer a synchronous `def` route for database work or move the blocking lookup to a worker thread. This differs from the older synchronous WSGI interface, which handles requests through a synchronous request/response model.

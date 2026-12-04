@@ -1,22 +1,25 @@
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Query, status
 import structlog
+from fastapi import APIRouter, Depends, Query, status
 
+from app.logging_config import safe_device_id
 from app.models import (
     AlertResponse,
+    DeviceAnalyticsResponse,
     DeviceCreate,
     DeviceProbeResponse,
     DeviceResponse,
     DeviceStatus,
     DeviceSummaryResponse,
+    DeviceType,
     HealthResponse,
     StatusUpdate,
-    DeviceType,
 )
-from app.logging_config import safe_device_id
 from app.repositories.contracts import DeviceRepository
-from app.repositories.sqlalchemy_device_repository import get_sqlalchemy_device_repository
+from app.repositories.sqlalchemy_device_repository import (
+    get_sqlalchemy_device_repository,
+)
 from app.services.device_service import DeviceService
 from app.services.probe import simulate_device_probe
 
@@ -31,13 +34,26 @@ def get_device_service(
     return DeviceService(repository)
 
 
+@router.get(
+    "/analytics/devices",
+    response_model=DeviceAnalyticsResponse,
+    tags=["analytics"],
+)
+def get_device_analytics(
+    service: DeviceService = Depends(get_device_service),
+) -> DeviceAnalyticsResponse:
+    return service.get_analytics()
+
+
 @router.post(
     "/devices",
     response_model=DeviceResponse,
     status_code=status.HTTP_201_CREATED,
     tags=["devices"],
     responses={
-        status.HTTP_409_CONFLICT: {"description": "A device with this ID already exists."},
+        status.HTTP_409_CONFLICT: {
+            "description": "A device with this ID already exists."
+        },
     },
 )
 def create_device(
@@ -123,7 +139,9 @@ def update_device_status(
 
 
 @router.get("/alerts", response_model=list[AlertResponse], tags=["alerts"])
-def list_alerts(service: DeviceService = Depends(get_device_service)) -> list[AlertResponse]:
+def list_alerts(
+    service: DeviceService = Depends(get_device_service),
+) -> list[AlertResponse]:
     return service.list_alerts()
 
 

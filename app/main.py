@@ -1,25 +1,23 @@
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 import re
 import sqlite3
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
+import structlog
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
-import structlog
 
-from app.db import models
 from app.db.database import Base, engine
-from app.logging_config import configure_logging
+from app.logging_config import configure_logging, safe_device_id
 from app.routes.devices import router as devices_router
 from app.services.device_service import (
     DeviceAlreadyExistsError,
     DeviceNameAlreadyExistsError,
     DeviceNotFoundError,
 )
-from app.logging_config import safe_device_id
 
 _REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 logger = structlog.get_logger(__name__)
@@ -101,13 +99,22 @@ def create_app() -> FastAPI:
     # Re-raise unrelated integrity errors instead of misreporting them as duplicates
     # or exposing raw database error text to the client.
     @app.exception_handler(IntegrityError)
-    async def device_integrity_error_handler(request: Request, error: IntegrityError) -> JSONResponse:
+    async def device_integrity_error_handler(
+        request: Request, error: IntegrityError
+    ) -> JSONResponse:
         if isinstance(error.orig, sqlite3.IntegrityError):
             message = str(error.orig)
-            if message == "UNIQUE constraint failed: index 'uq_devices_normalized_name'":
-                return await device_already_exists_handler(request, DeviceNameAlreadyExistsError())
+            if (
+                message
+                == "UNIQUE constraint failed: index 'uq_devices_normalized_name'"
+            ):
+                return await device_already_exists_handler(
+                    request, DeviceNameAlreadyExistsError()
+                )
             if message == "UNIQUE constraint failed: devices.device_id":
-                return await device_already_exists_handler(request, DeviceAlreadyExistsError())
+                return await device_already_exists_handler(
+                    request, DeviceAlreadyExistsError()
+                )
         raise error
 
     # Translate DeviceNotFoundError from service lookups into HTTP 404 with the

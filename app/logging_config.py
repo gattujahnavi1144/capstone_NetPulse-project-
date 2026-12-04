@@ -4,7 +4,6 @@ from threading import Lock
 import structlog
 from structlog.contextvars import merge_contextvars
 
-
 _configured = False
 _configuration_lock = Lock()
 _SENSITIVE_FIELD_NAMES = frozenset(

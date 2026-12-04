@@ -200,6 +200,268 @@
   font-size: 12px;
 }
 
+.analytics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 15px;
+  margin-top: 18px;
+}
+
+.analytics-panel {
+  min-width: 0;
+  padding: 18px 19px;
+  border: 1px solid #dfe7e1;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.analytics-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e8ede8;
+}
+
+.analytics-panel-heading .eyebrow {
+  margin-bottom: 4px;
+}
+
+.analytics-panel-heading h2 {
+  margin: 0;
+  color: #213549;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.analytics-total {
+  flex: 0 0 auto;
+  padding-top: 5px;
+  color: #52635b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-state,
+.analytics-empty {
+  margin: 15px 0 0;
+  color: #68756e;
+  font-size: 13px;
+}
+
+.analytics-state--error {
+  color: #973d31;
+}
+
+.device-analytics-content {
+  padding-top: 13px;
+}
+
+.analytics-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: #66746c;
+  font-size: 11px;
+}
+
+.analytics-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.legend-swatch--online,
+.stacked-bar-online {
+  background: #34a47c;
+}
+
+.legend-swatch--offline,
+.stacked-bar-offline {
+  background: #d98a4a;
+}
+
+.type-bars {
+  display: grid;
+  gap: 18px;
+  margin-top: 15px;
+}
+
+.type-bar-row {
+  display: grid;
+  gap: 7px;
+}
+
+.type-bar-heading,
+.type-bar-counts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.type-bar-heading {
+  color: #35443c;
+  font-size: 12px;
+}
+
+.type-bar-heading span,
+.type-bar-counts {
+  color: #78837c;
+  font-size: 10px;
+}
+
+.stacked-bar {
+  display: flex;
+  width: 100%;
+  height: 11px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #edf1ed;
+}
+
+.stacked-bar-online,
+.stacked-bar-offline {
+  display: block;
+  height: 100%;
+  transition: width 180ms ease-out;
+}
+
+.alert-summary-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 13px;
+  padding: 11px 12px;
+  border-left: 3px solid #d98a4a;
+  color: #536159;
+  background: #fff7ec;
+  font-size: 12px;
+}
+
+.alert-summary-stat strong {
+  color: #7b431d;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.alert-analytics-section {
+  margin-top: 17px;
+}
+
+.alert-analytics-section h3 {
+  margin: 0;
+  color: #35443c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.analytics-table-scroll {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+
+.analytics-table {
+  width: 100%;
+  min-width: 390px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.analytics-table th {
+  padding: 7px 8px;
+  color: #77827a;
+  background: #f5f7f4;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.analytics-table td {
+  padding: 8px;
+  border-top: 1px solid #edf0ed;
+  color: #526159;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.analytics-table td:first-child strong,
+.analytics-device-id {
+  display: block;
+}
+
+.analytics-table td:first-child strong {
+  color: #2b3b32;
+  font-size: 11px;
+}
+
+.analytics-device-id {
+  margin-top: 2px;
+  color: #818c84;
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.analytics-status {
+  text-transform: capitalize;
+}
+
+.analytics-status--offline {
+  color: #a2562d;
+}
+
+.analytics-status--online {
+  color: #26734f;
+}
+
+.latest-alert-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.latest-alert {
+  padding: 10px 11px;
+  border: 1px solid #e5eae5;
+  border-radius: 4px;
+  background: #fbfcfa;
+}
+
+.latest-alert-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.latest-alert-heading strong {
+  overflow: hidden;
+  color: #35443c;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latest-alert time {
+  flex: 0 0 auto;
+  color: #818c84;
+  font-size: 9px;
+}
+
+.latest-alert p {
+  margin: 5px 0 0;
+  color: #66746c;
+  font-size: 11px;
+}
+
 .inventory-section {
   margin-top: 30px;
   border-top: 1px solid #d8e0d9;
@@ -556,6 +818,16 @@
 
   .summary-card {
     min-height: 122px;
+  }
+
+  .analytics-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .analytics-panel {
+    padding: 15px 14px;
   }
 
   .inventory-section {

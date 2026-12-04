@@ -3,6 +3,7 @@ import logging
 from datetime import datetime
 
 import structlog
+
 from app import logging_config
 
 
@@ -33,7 +34,14 @@ def test_configure_logging_redacts_secrets_and_preserves_other_handlers(
     output = capsys.readouterr().err.strip().splitlines()
     assert len(output) == 1
     event = json.loads(output[0])
-    assert set(event) == {"event", "level", "timestamp", "device_id", "token", "API_KEY"}
+    assert set(event) == {
+        "event",
+        "level",
+        "timestamp",
+        "device_id",
+        "token",
+        "API_KEY",
+    }
     assert event["event"] == "redaction_demo"
     assert event["level"] == "info"
     assert event["device_id"] == "RTR-TEST"
@@ -41,7 +49,8 @@ def test_configure_logging_redacts_secrets_and_preserves_other_handlers(
     assert event["API_KEY"] == "***"
     assert "DEMO-DO-NOT-USE" not in output[0]
     assert "FAKE-API-KEY" not in output[0]
-    datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
+
+    datetime.fromisoformat(event["timestamp"])
     assert handler_count == 1
     assert len(app_logger.handlers) == handler_count
     assert root_logger.handlers == root_handlers

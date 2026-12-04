@@ -43,7 +43,9 @@ def test_register_device(service_and_repository) -> None:
     assert service.get("RTR-101") == device
 
 
-def test_registration_logs_event_and_safe_device_id(service_and_repository, monkeypatch) -> None:
+def test_registration_logs_event_and_safe_device_id(
+    service_and_repository, monkeypatch
+) -> None:
     service, _ = service_and_repository
     device = make_device("RTR-101")
     logger = Mock()
@@ -54,7 +56,9 @@ def test_registration_logs_event_and_safe_device_id(service_and_repository, monk
     logger.info.assert_called_once_with("device_registered", device_id="RTR-101")
 
 
-def test_missing_device_does_not_duplicate_handler_warning(service_and_repository, monkeypatch) -> None:
+def test_missing_device_does_not_duplicate_handler_warning(
+    service_and_repository, monkeypatch
+) -> None:
     service, _ = service_and_repository
     logger = Mock()
     monkeypatch.setattr("app.services.device_service.logger", logger)
@@ -92,7 +96,9 @@ def test_status_and_offline_alert_events_are_emitted_once(
     assert len(service.list_alerts()) == 1
 
 
-def test_register_duplicate_raises_device_already_exists(service_and_repository) -> None:
+def test_register_duplicate_raises_device_already_exists(
+    service_and_repository,
+) -> None:
     service, _ = service_and_repository
     device = make_device("RTR-101")
     service.register(device)
@@ -122,7 +128,9 @@ def test_empty_device_summary(service_and_repository) -> None:
     assert summary.device_types == []
 
 
-def test_populated_device_summary_counts_and_sorts_unique_types(service_and_repository) -> None:
+def test_populated_device_summary_counts_and_sorts_unique_types(
+    service_and_repository,
+) -> None:
     service, _ = service_and_repository
     service.register(make_device("SWT-201", status="offline", device_type="switch"))
     service.register(make_device("SRV-301", device_type="server"))

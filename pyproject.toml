@@ -1,0 +1,3 @@
+[tool.ruff.lint.per-file-ignores]
+"app/routes/devices.py" = ["B008"]
+"app/repositories/sqlalchemy_device_repository.py" = ["B008"]

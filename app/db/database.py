@@ -1,10 +1,9 @@
-from collections.abc import Generator
 import sqlite3
+from collections.abc import Generator
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
-
 
 DATABASE_URL = "sqlite:///./netpulse.db"
 
@@ -18,7 +17,10 @@ DATABASE_URL = "sqlite:///./netpulse.db"
 def register_sqlite_name_key(connection, connection_record) -> None:
     if isinstance(connection, sqlite3.Connection):
         connection.create_function(
-            "netpulse_name_key", 1, lambda name: name.strip().casefold(), deterministic=True
+            "netpulse_name_key",
+            1,
+            lambda name: name.strip().casefold(),
+            deterministic=True,
         )
 
 

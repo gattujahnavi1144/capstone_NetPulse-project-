@@ -1,6 +1,7 @@
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Callable, Literal
+from datetime import UTC, datetime
+from typing import Literal
 
 import structlog
 
@@ -37,7 +38,7 @@ def device_event(
     return DeviceEvent(
         event_type=event_type,
         device_id=device_id,
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=datetime.now(UTC),
     )
 
 
@@ -45,7 +46,7 @@ def create_offline_alert(repository: DeviceRepository, device_id: str) -> None:
     alert = AlertResponse(
         device_id=device_id,
         message=f"Device {device_id} went offline.",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
     )
     repository.save_alert(alert)
     logger.info("offline_alert_created", device_id=safe_device_id(device_id))

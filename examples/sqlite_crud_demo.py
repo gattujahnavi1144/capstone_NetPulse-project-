@@ -36,11 +36,15 @@ def main() -> None:
 
                 saved_device.status = "offline"
                 session.commit()
-                print(f"Update: changed {saved_device.device_id} status to {saved_device.status}.")
+                print(
+                    f"Update: changed {saved_device.device_id} status to {saved_device.status}."
+                )
 
                 session.delete(saved_device)
                 session.commit()
-                print(f"Delete: removed {saved_device.device_id} with session.delete().")
+                print(
+                    f"Delete: removed {saved_device.device_id} with session.delete()."
+                )
                 print(
                     "Delete verified: "
                     f"{session.get(DeviceRow, saved_device.device_id) is None}."

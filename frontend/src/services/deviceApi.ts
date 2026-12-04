@@ -8,6 +8,51 @@ export interface DeviceSummary {
   device_types: string[]
 }
 
+export interface DeviceTypeCount {
+  device_type: string
+  device_count: number
+}
+
+export interface DeviceStatusCount {
+  status: string
+  device_count: number
+}
+
+export interface DeviceTypeStatusCount {
+  device_type: string
+  status: string
+  device_count: number
+}
+
+export interface DeviceAlertCount {
+  device_id: string
+  name: string
+  device_type: string
+  status: string
+  alert_count: number
+}
+
+export interface LatestDeviceAlert {
+  alert_id: number
+  device_id: string
+  device_name: string | null
+  message: string
+  timestamp: string
+}
+
+export interface DeviceAnalytics {
+  total_devices: number
+  online_devices: number
+  offline_devices: number
+  device_counts_by_type: DeviceTypeCount[]
+  device_counts_by_status: DeviceStatusCount[]
+  device_counts_by_type_and_status: DeviceTypeStatusCount[]
+  total_alerts: number
+  alerts_per_device: DeviceAlertCount[]
+  repeated_alert_devices: DeviceAlertCount[]
+  latest_alerts: LatestDeviceAlert[]
+}
+
 export interface Device {
   device_id: string
   name: string
@@ -66,6 +111,61 @@ export function isDeviceSummary(value: unknown): value is DeviceSummary {
   )
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isDeviceAlertCount(value: unknown): value is DeviceAlertCount {
+  if (!isRecord(value)) return false
+  return (
+    typeof value.device_id === 'string' &&
+    typeof value.name === 'string' &&
+    typeof value.device_type === 'string' &&
+    typeof value.status === 'string' &&
+    typeof value.alert_count === 'number'
+  )
+}
+
+export function isDeviceAnalytics(value: unknown): value is DeviceAnalytics {
+  if (!isRecord(value)) return false
+  return (
+    typeof value.total_devices === 'number' &&
+    typeof value.online_devices === 'number' &&
+    typeof value.offline_devices === 'number' &&
+    Array.isArray(value.device_counts_by_type) &&
+    value.device_counts_by_type.every(
+      (item: unknown) => isRecord(item) && typeof item.device_type === 'string' && typeof item.device_count === 'number',
+    ) &&
+    Array.isArray(value.device_counts_by_status) &&
+    value.device_counts_by_status.every(
+      (item: unknown) => isRecord(item) && typeof item.status === 'string' && typeof item.device_count === 'number',
+    ) &&
+    Array.isArray(value.device_counts_by_type_and_status) &&
+    value.device_counts_by_type_and_status.every(
+      (item: unknown) =>
+        isRecord(item) &&
+        typeof item.device_type === 'string' &&
+        typeof item.status === 'string' &&
+        typeof item.device_count === 'number',
+    ) &&
+    typeof value.total_alerts === 'number' &&
+    Array.isArray(value.alerts_per_device) &&
+    value.alerts_per_device.every(isDeviceAlertCount) &&
+    Array.isArray(value.repeated_alert_devices) &&
+    value.repeated_alert_devices.every(isDeviceAlertCount) &&
+    Array.isArray(value.latest_alerts) &&
+    value.latest_alerts.every(
+      (item: unknown) =>
+        isRecord(item) &&
+        typeof item.alert_id === 'number' &&
+        typeof item.device_id === 'string' &&
+        (typeof item.device_name === 'string' || item.device_name === null) &&
+        typeof item.message === 'string' &&
+        typeof item.timestamp === 'string',
+    )
+  )
+}
+
 async function getErrorMessage(response: Response): Promise<string> {
   const body: unknown = await response.json().catch(() => null)
   if (typeof body !== 'object' || body === null || !('detail' in body)) {
@@ -111,6 +211,10 @@ export function fetchDevices(
 
 export function fetchDeviceSummary(signal?: AbortSignal): Promise<unknown> {
   return requestJson('/devices/summary', { signal })
+}
+
+export function fetchDeviceAnalytics(signal?: AbortSignal): Promise<unknown> {
+  return requestJson('/analytics/devices', { signal })
 }
 
 export function createDevice(payload: DeviceCreatePayload): Promise<unknown> {

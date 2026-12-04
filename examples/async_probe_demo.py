@@ -3,7 +3,6 @@ from time import perf_counter
 
 from app.services.probe import simulate_device_probe
 
-
 DEVICE_IDS = ("RTR-101", "SWT-201", "SRV-301")
 
 
