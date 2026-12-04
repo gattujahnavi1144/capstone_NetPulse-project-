@@ -5,7 +5,7 @@ import logging
 import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from unittest.mock import Mock
 from uuid import uuid4
@@ -16,7 +16,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.auth import get_current_user
 from app.db.database import Base, get_session
+from app.db.models import UserRow
 from app.main import create_app
 from app.models import DeviceResponse
 from app.repositories.device_repository import InMemoryDeviceRepository
@@ -56,6 +58,14 @@ def client(tmp_path, monkeypatch) -> Iterator[TestClient]:
             session.close()
 
     app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_current_user] = lambda: UserRow(
+        user_id=1,
+        username="isolated-test-admin",
+        hashed_password="$argon2id$test-only-placeholder",
+        role="admin",
+        is_active=True,
+        created_at=datetime.now(UTC),
+    )
 
     try:
         with TestClient(app) as test_client:
@@ -623,6 +633,7 @@ def test_health_endpoint(client: TestClient) -> None:
 
 
 def test_device_analytics_handles_empty_database(client: TestClient) -> None:
+    """The endpoint returns valid zero totals and empty groups for an empty DB."""
     response = client.get("/analytics/devices")
 
     assert response.status_code == 200
@@ -641,6 +652,7 @@ def test_device_analytics_handles_empty_database(client: TestClient) -> None:
 
 
 def test_device_analytics_groups_joins_and_does_not_write(client: TestClient) -> None:
+    """Cover type/status groups, alert joins, repeated/latest alerts, and read-only GET."""
     devices = [
         ("RTR-AN-1", "Analytics Router", "Firewall"),
         ("RTR-AN-2", "Standby Router", "firewall"),

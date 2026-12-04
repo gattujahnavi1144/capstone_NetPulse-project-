@@ -13,6 +13,7 @@ DEMO_ALERT_PREFIX = "[DEMO H7 ALERT ANALYTICS]"
 
 
 def seed_demo_alerts(session: Session) -> list[AlertRow]:
+    """Add missing marked demo alerts for existing devices; leave devices untouched."""
     session.connection().exec_driver_sql("BEGIN IMMEDIATE")
     device_ids = session.scalars(
         select(DeviceRow.device_id).order_by(DeviceRow.device_id).limit(2)
@@ -52,6 +53,7 @@ def seed_demo_alerts(session: Session) -> list[AlertRow]:
 
 
 def cleanup_demo_alerts(session: Session) -> int:
+    """Delete only alerts with this script's explicit demo marker."""
     session.connection().exec_driver_sql("BEGIN IMMEDIATE")
     result = session.execute(
         delete(AlertRow).where(AlertRow.message.like(f"{DEMO_ALERT_PREFIX}%"))
@@ -60,6 +62,7 @@ def cleanup_demo_alerts(session: Session) -> int:
 
 
 def main() -> int:
+    """Run the reversible seed or its narrowly scoped cleanup for one existing DB."""
     parser = argparse.ArgumentParser(
         description="Seed or remove only the marked Hands-on 7 demo alerts"
     )

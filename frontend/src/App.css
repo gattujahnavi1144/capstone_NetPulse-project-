@@ -55,6 +55,18 @@
   font-size: 13px;
 }
 
+.header-actions { display: flex; align-items: center; gap: 18px; }
+.session-user { display: flex; align-items: center; gap: 8px; color: #e2e9e4; font-size: 12px; }
+.session-user strong { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-user span { color: #9ce8d3; text-transform: capitalize; }
+.logout-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 10px; border: 1px solid #6e9794; border-radius: 4px; background: transparent; color: #fff; font-size: 12px; cursor: pointer; }
+.logout-button:hover { background: #24566a; }
+.logout-button:focus-visible { outline: 3px solid #c9d95c; outline-offset: 2px; }
+@media (max-width: 720px) {
+  .header-actions { gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 8px 0; }
+  .session-user strong { max-width: 90px; }
+}
+
 .connection-dot,
 .status-dot,
 .source-marker {
@@ -200,6 +212,7 @@
   font-size: 12px;
 }
 
+/* Responsive containers for the API-driven device distribution and alert summaries. */
 .analytics-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -318,6 +331,7 @@
   font-size: 10px;
 }
 
+/* Segment widths are set from the API's online/offline counts in App.tsx. */
 .stacked-bar {
   display: flex;
   width: 100%;

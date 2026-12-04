@@ -97,6 +97,7 @@ class DeviceSummaryResponse(BaseModel):
     device_types: list[DeviceType]
 
 
+# Typed response parts for GET /analytics/devices keep each aggregate row explicit.
 class DeviceTypeCount(BaseModel):
     device_type: str
     device_count: int
@@ -121,6 +122,7 @@ class DeviceAlertCount(BaseModel):
     alert_count: int
 
 
+# The nullable name supports legacy alerts whose device row no longer exists.
 class LatestDeviceAlert(BaseModel):
     alert_id: int | None
     device_id: str
@@ -129,6 +131,7 @@ class LatestDeviceAlert(BaseModel):
     timestamp: datetime
 
 
+# Full JSON contract for the read-only device and alert analytics endpoint.
 class DeviceAnalyticsResponse(BaseModel):
     total_devices: int
     online_devices: int

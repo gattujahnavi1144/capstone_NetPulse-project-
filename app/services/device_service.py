@@ -35,6 +35,7 @@ class DeviceService:
     def __init__(self, repository: DeviceRepository) -> None:
         self._repository = repository
 
+    # Keep route logic thin by delegating read-only analytics to the repository.
     def get_analytics(self) -> DeviceAnalyticsResponse:
         return self._repository.get_device_analytics()
 

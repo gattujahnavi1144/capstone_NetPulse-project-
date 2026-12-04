@@ -1,3 +1,5 @@
+import type { ApiClient } from './apiClient'
+
 export type DeviceStatus = 'online' | 'offline'
 export type DeviceType = string
 
@@ -40,6 +42,7 @@ export interface LatestDeviceAlert {
   timestamp: string
 }
 
+// Matches the read-only GET /analytics/devices response from FastAPI.
 export interface DeviceAnalytics {
   total_devices: number
   online_devices: number
@@ -126,6 +129,7 @@ function isDeviceAlertCount(value: unknown): value is DeviceAlertCount {
   )
 }
 
+// Validate every aggregate/list shape before the dashboard renders server data.
 export function isDeviceAnalytics(value: unknown): value is DeviceAnalytics {
   if (!isRecord(value)) return false
   return (
@@ -166,34 +170,8 @@ export function isDeviceAnalytics(value: unknown): value is DeviceAnalytics {
   )
 }
 
-async function getErrorMessage(response: Response): Promise<string> {
-  const body: unknown = await response.json().catch(() => null)
-  if (typeof body !== 'object' || body === null || !('detail' in body)) {
-    return `Request failed with HTTP ${response.status}.`
-  }
-
-  const detail = body.detail
-  if (typeof detail === 'string') return detail
-  if (Array.isArray(detail)) {
-    const messages = detail.flatMap((item: unknown) => {
-      if (typeof item === 'object' && item !== null && 'msg' in item && typeof item.msg === 'string') {
-        return [item.msg]
-      }
-      return []
-    })
-    if (messages.length > 0) return messages.join(' ')
-  }
-
-  return `Request failed with HTTP ${response.status}.`
-}
-
-async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
-  const response = await fetch(path, init)
-  if (!response.ok) throw new Error(await getErrorMessage(response))
-  return response.json() as Promise<unknown>
-}
-
 export function fetchDevices(
+  api: ApiClient,
   filters: DeviceFilters = {},
   signal?: AbortSignal,
 ): Promise<unknown> {
@@ -206,27 +184,28 @@ export function fetchDevices(
   if (filters.offset !== undefined) params.set('offset', String(filters.offset))
 
   const query = params.toString()
-  return requestJson(query ? `/devices?${query}` : '/devices', { signal })
+  return api(query ? `/devices?${query}` : '/devices', { signal })
 }
 
-export function fetchDeviceSummary(signal?: AbortSignal): Promise<unknown> {
-  return requestJson('/devices/summary', { signal })
+export function fetchDeviceSummary(api: ApiClient, signal?: AbortSignal): Promise<unknown> {
+  return api('/devices/summary', { signal })
 }
 
-export function fetchDeviceAnalytics(signal?: AbortSignal): Promise<unknown> {
-  return requestJson('/analytics/devices', { signal })
+// Fetch the analytics endpoint with cancellation support for effect cleanup/refresh.
+export function fetchDeviceAnalytics(api: ApiClient, signal?: AbortSignal): Promise<unknown> {
+  return api('/analytics/devices', { signal })
 }
 
-export function createDevice(payload: DeviceCreatePayload): Promise<unknown> {
-  return requestJson('/devices', {
+export function createDevice(api: ApiClient, payload: DeviceCreatePayload): Promise<unknown> {
+  return api('/devices', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
 }
 
-export function updateDeviceStatus(deviceId: string, status: DeviceStatus): Promise<unknown> {
-  return requestJson(`/devices/${encodeURIComponent(deviceId)}/status`, {
+export function updateDeviceStatus(api: ApiClient, deviceId: string, status: DeviceStatus): Promise<unknown> {
+  return api(`/devices/${encodeURIComponent(deviceId)}/status`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status }),

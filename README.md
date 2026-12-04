@@ -52,6 +52,26 @@ API status updates acquire a SQLite write reservation before reading the current
 
 For a reversible Hands-on 7 alert demo, back up `netpulse.db` first, then run `python -m scripts.seed_demo_alerts --database netpulse.db`. The seed adds only alerts marked `[DEMO H7 ALERT ANALYTICS]`, references existing devices, and skips markers already present on reruns. Remove only those demo alerts with `python -m scripts.seed_demo_alerts --database netpulse.db --cleanup-demo`.
 
+## User schema and security status
+
+The reviewed findings are in `SECURITY_ASSESSMENT.md`. Device, alert, and analytics reads require a bearer token; device registration and status changes require the current user's `admin` role. `/health`, `/auth/login`, `/docs`, and `/openapi.json` are public. `/auth/me` returns the authenticated user's safe profile.
+
+Passwords are hashed with Argon2; JWTs are signed with HS256, expire after 30 minutes, and contain required subject/issued-at/expiration claims. Signing is not encryption: clients can read JWT claims, so credentials are never included in the payload. Unknown-user login performs dummy-hash verification, and invalid credentials/tokens share a generic 401 response.
+
+Copy `.env.example` to `.env` and set `JWT_SECRET_KEY` to a generated random value for a stable local key. If it is unset, the app generates a strong ephemeral key and warns; existing tokens become invalid when the process restarts. `.env` is ignored by Git. Set `CORS_ORIGINS` to the exact browser client origins for the environment. The database currently has no provisioned users, and the API intentionally has no registration route: create the initial admin through a trusted local provisioning process before login. No user was seeded as part of this change.
+
+The React dashboard shows a login screen before making protected requests. It sends credentials to `/auth/login`, fetches the profile from `/auth/me`, and holds the token and profile in memory only. Logout or a browser refresh clears the session, so signing in again is required. The dashboard hides device registration and status-editing controls from viewers; the API still independently enforces permissions. A 401 ends the session, while a 403 displays a permission error without signing out. Vite proxies `/auth`, `/devices`, and `/analytics` to the local API.
+
+### Local demo accounts
+
+Copy `.env.example` to the ignored `.env`, set a strong random `JWT_SECRET_KEY`, and set distinct `DEMO_ADMIN_PASSWORD` and `DEMO_VIEWER_PASSWORD` values locally. Each demo password must be 12-128 characters; do not use the placeholders, commit the file, or share its contents. Restrict its file permissions (for example, `chmod 600 .env` on Linux). Restart the backend after configuring the signing key.
+
+Run `python -m scripts.seed_users` from the project root to create the active `demo_admin` and `demo_viewer` accounts. The script hashes passwords with Argon2 and prints only inserted/skipped counts. Run it again to verify existing usernames are skipped without changing their passwords, roles, or active flags. Existing device and alert records are not modified. To reset a demo password, use a separate reviewed account-management procedure; rerunning the seed intentionally does not overwrite it.
+
+To run the API on port 8001 and Vite on port 5173, start the API with `python -m uvicorn app.main:app --host 127.0.0.1 --port 8001`, then run `NETPULSE_API_TARGET=http://127.0.0.1:8001 npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort` in another terminal. Vite defaults to port 8000 for its backend if `NETPULSE_API_TARGET` is unset.
+
+This local setup uses HTTP and is not production-ready: it has no MFA, refresh-token flow, server-side token revocation, password-reset flow, or production login rate limiting. Use HTTPS and address these controls before deployment.
+
 ## Runtime model
 
 Uvicorn is the ASGI server, and FastAPI is the ASGI application it runs. ASGI supports async endpoints such as the simulated probe. In this small lab, the async probe endpoint performs a synchronous SQLAlchemy lookup before awaiting the simulation; a synchronous database call can block the event loop. For production, prefer a synchronous `def` route for database work or move the blocking lookup to a worker thread. This differs from the older synchronous WSGI interface, which handles requests through a synchronous request/response model.

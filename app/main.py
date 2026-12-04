@@ -7,11 +7,16 @@ from contextlib import asynccontextmanager
 
 import structlog
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
+from app.config import CORS_ORIGINS
 from app.db.database import Base, engine
 from app.logging_config import configure_logging, safe_device_id
+from app.routes.auth import router as auth_router
 from app.routes.devices import router as devices_router
 from app.services.device_service import (
     DeviceAlreadyExistsError,
@@ -32,6 +37,30 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="NetPulse API", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(CORS_ORIGINS),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_error_handler(
+        request: Request,
+        error: RequestValidationError,
+    ) -> JSONResponse:
+        safe_errors = []
+        for error_item in error.errors():
+            safe_item = dict(error_item)
+            if "password" in safe_item.get("loc", ()):
+                safe_item["input"] = "***"
+            safe_errors.append(safe_item)
+        return JSONResponse(
+            status_code=422,
+            content={"detail": jsonable_encoder(safe_errors)},
+        )
 
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):
@@ -49,6 +78,9 @@ def create_app() -> FastAPI:
             response = await call_next(request)
             status_code = response.status_code
             response.headers["X-Request-ID"] = request_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
             return response
         except Exception as error:
             logger.exception(
@@ -135,6 +167,7 @@ def create_app() -> FastAPI:
             content={"detail": "Device not found"},
         )
 
+    app.include_router(auth_router)
     app.include_router(devices_router)
     return app
 

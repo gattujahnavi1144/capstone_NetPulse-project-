@@ -56,6 +56,7 @@ def session(tmp_path) -> Iterator[Session]:
 def test_demo_alert_seed_is_idempotent_supports_analytics_and_cleans_only_demo(
     session: Session,
 ) -> None:
+    """Seed twice, verify joined analytics, and prove cleanup preserves existing rows."""
     original_devices = session.query(DeviceRow).order_by(DeviceRow.device_id).all()
     original_device_values = [
         (row.device_id, row.name, row.device_type, row.ip_address, row.status)

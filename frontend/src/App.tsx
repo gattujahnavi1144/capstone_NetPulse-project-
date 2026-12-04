@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Activity, Box, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Network, Plus, Router, Search, Server, X } from 'lucide-react'
+import { Activity, Box, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, LogOut, Network, Plus, Router, Search, Server, X } from 'lucide-react'
 import './App.css'
+import { useAuth, type AuthSession } from './auth/authContext'
+import { LoginPage } from './auth/LoginPage'
 import {
   createDevice,
   fetchDeviceAnalytics,
@@ -48,7 +50,9 @@ function isValidIPv4(address: string): boolean {
   )
 }
 
-function App() {
+function Dashboard({ session, logout }: { session: AuthSession, logout: () => void }) {
+  const { api, user } = session
+  const isAdmin = user.role === 'admin'
   const [allDevices, setAllDevices] = useState<Device[]>([])
   const [devices, setDevices] = useState<Device[]>([])
   const [deviceTypes, setDeviceTypes] = useState<string[]>([])
@@ -83,10 +87,10 @@ function App() {
       setLoadState('loading')
       try {
         const [allPayload, visiblePayload, nextPayload, summaryPayload] = await Promise.all([
-          fetchDevices({}, controller.signal),
-          fetchDevices({ ...filters, limit: PAGE_SIZE, offset: page * PAGE_SIZE }, controller.signal),
-          fetchDevices({ ...filters, limit: 1, offset: (page + 1) * PAGE_SIZE }, controller.signal),
-          fetchDeviceSummary(controller.signal),
+          fetchDevices(api, {}, controller.signal),
+          fetchDevices(api, { ...filters, limit: PAGE_SIZE, offset: page * PAGE_SIZE }, controller.signal),
+          fetchDevices(api, { ...filters, limit: 1, offset: (page + 1) * PAGE_SIZE }, controller.signal),
+          fetchDeviceSummary(api, controller.signal),
         ])
 
         if (!isDeviceList(allPayload) || !isDeviceList(visiblePayload) || !isDeviceList(nextPayload) || !isDeviceSummary(summaryPayload)) {
@@ -117,15 +121,17 @@ function App() {
 
     void loadDevices()
     return () => controller.abort()
-  }, [searchTerm, selectedStatus, selectedType, page, refreshKey])
+  }, [api, searchTerm, selectedStatus, selectedType, page, refreshKey])
 
   useEffect(() => {
     const controller = new AbortController()
 
+    // Load analytics independently so its errors do not hide the inventory table.
+    // refreshKey also reloads these values after successful device registration.
     async function loadAnalytics() {
       setAnalyticsLoadState('loading')
       try {
-        const payload = await fetchDeviceAnalytics(controller.signal)
+        const payload = await fetchDeviceAnalytics(api, controller.signal)
         if (!isDeviceAnalytics(payload)) {
           throw new Error('The analytics response has an unexpected format.')
         }
@@ -144,10 +150,11 @@ function App() {
 
     void loadAnalytics()
     return () => controller.abort()
-  }, [refreshKey])
+  }, [api, refreshKey])
 
   const onlineCount = allDevices.filter((device) => device.status === 'online').length
   const offlineCount = allDevices.length - onlineCount
+  // Pair normalized type totals with the API's grouped status counts for each bar.
   const typeAnalytics = analytics?.device_counts_by_type.map((typeCount) => {
     const onlineDevices = analytics.device_counts_by_type_and_status.find(
       (item) => item.device_type === typeCount.device_type && item.status === 'online',
@@ -197,7 +204,7 @@ function App() {
     setStatusError('')
     setSuccessMessage('')
     try {
-      const updated = await updateDeviceStatus(device.device_id, status)
+      const updated = await updateDeviceStatus(api, device.device_id, status)
       if (!isDeviceResponse(updated) || updated.device_id !== device.device_id || updated.status !== status) {
         throw new Error('The server returned an unexpected device response.')
       }
@@ -252,7 +259,7 @@ function App() {
     setSubmitState('submitting')
     setFormError('')
     try {
-      const created = await createDevice(payload)
+      const created = await createDevice(api, payload)
       if (!isDeviceResponse(created)) {
         throw new Error('The server returned an unexpected device response.')
       }
@@ -278,6 +285,7 @@ function App() {
           <span className="brand-name">NetPulse</span>
           <span className="brand-section">OPERATIONS</span>
         </a>
+        <div className="header-actions">
         <div className="connection-state" aria-live="polite">
           <span className={`connection-dot connection-dot--${loadState}`} />
           <span>
@@ -287,6 +295,9 @@ function App() {
                 ? 'API unavailable'
                 : 'API connected'}
           </span>
+        </div>
+        <span className="session-user"><strong>{user.username}</strong><span>{user.role}</span></span>
+        <button type="button" className="logout-button" onClick={logout} title="Sign out"><LogOut size={16} aria-hidden="true" /> Sign out</button>
         </div>
       </header>
 
@@ -340,6 +351,7 @@ function App() {
           </article>
         </section>
 
+        {/* All counts, bars, repeated rows, and alert cards below come from analytics API data. */}
         <section className="analytics-grid" aria-label="Device and alert analytics">
           <article className="analytics-panel" aria-labelledby="device-analytics-title">
             <div className="analytics-panel-heading">
@@ -488,13 +500,13 @@ function App() {
               <span className="record-count" aria-live="polite">
                 {loadState === 'success' ? `${devices.length} records` : '—'}
               </span>
-              <button
+              {isAdmin && <button
                 className="add-device-button"
                 type="button"
                 onClick={openRegistrationForm}
               >
                 <Plus size={16} aria-hidden="true" /> Add Device
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -610,7 +622,7 @@ function App() {
                       <td>
                         <span className={`status-label status-label--${device.status}`} aria-busy={updatingDevices.has(device.device_id)}>
                           <span className="status-dot" aria-hidden="true" />
-                          <select
+                          {isAdmin ? <select
                             className="status-select"
                             aria-label={`Status for ${device.name} (${device.device_id})`}
                             disabled={updatingDevices.has(device.device_id)}
@@ -619,7 +631,7 @@ function App() {
                           >
                             <option value="online">Online</option>
                             <option value="offline">Offline</option>
-                          </select>
+                          </select> : <span>{device.status}</span>}
                           {updatingDevices.has(device.device_id) && <span role="status">Saving...</span>}
                         </span>
                       </td>
@@ -657,7 +669,7 @@ function App() {
         </footer>
       </main>
 
-      {isFormOpen && (
+      {isAdmin && isFormOpen && (
         <div
           className="dialog-backdrop"
           onMouseDown={(event) => {
@@ -789,6 +801,11 @@ function App() {
       )}
     </div>
   )
+}
+
+function App() {
+  const { session, logout } = useAuth()
+  return session ? <Dashboard session={session} logout={logout} /> : <LoginPage />
 }
 
 export default App

@@ -77,7 +77,10 @@ class SqlAlchemyDeviceRepository:
         rows = self._session.scalars(select(AlertRow).order_by(AlertRow.alert_id)).all()
         return [self._to_alert_response(row) for row in rows]
 
+    # Read aggregate device and alert data without adding, updating, or deleting rows.
+    # The returned model mirrors the API response, including empty groups and zero-alert devices.
     def get_device_analytics(self) -> DeviceAnalyticsResponse:
+        # COUNT plus conditional SUMs calculate totals and online/offline counts in SQL.
         totals = self._session.execute(
             select(
                 func.count(DeviceRow.device_id),
@@ -90,6 +93,7 @@ class SqlAlchemyDeviceRepository:
             )
         ).one()
 
+        # Group type variants by the same trimmed, case-folded SQLite key as registration.
         type_key = func.netpulse_name_key(DeviceRow.device_type)
         type_rows = self._session.execute(
             select(
@@ -112,6 +116,7 @@ class SqlAlchemyDeviceRepository:
             .group_by(type_key)
             .subquery()
         )
+        # AND/OR retain valid nonblank type/status combinations for the stacked-bar breakdown.
         type_status_rows = self._session.execute(
             select(
                 type_labels.c.device_type,
@@ -129,6 +134,7 @@ class SqlAlchemyDeviceRepository:
             .order_by(type_labels.c.type_key, DeviceRow.status)
         ).all()
 
+        # LEFT JOIN includes devices without alerts so their counts are zero, not omitted.
         alert_count = func.count(AlertRow.alert_id)
         per_device_rows = self._session.execute(
             select(
@@ -143,6 +149,7 @@ class SqlAlchemyDeviceRepository:
             .group_by(DeviceRow.device_id)
             .order_by(DeviceRow.device_id)
         ).all()
+        # INNER JOIN excludes zero-alert devices; HAVING selects devices with repeated alerts.
         repeated_rows = self._session.execute(
             select(
                 DeviceRow.device_id,
@@ -158,6 +165,7 @@ class SqlAlchemyDeviceRepository:
             .order_by(alert_count.desc(), DeviceRow.device_id)
         ).all()
 
+        # Limit the latest-alert subquery first, then attach an optional current device name.
         latest_alert_ids = (
             select(AlertRow.alert_id)
             .order_by(AlertRow.timestamp.desc(), AlertRow.alert_id.desc())

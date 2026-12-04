@@ -28,6 +28,7 @@ class InMemoryDeviceRepository:
     def list_devices(self) -> list[DeviceResponse]:
         return [device.model_copy(deep=True) for device in self._devices.values()]
 
+    # Mirror SQL analytics in tests without a database; IDs are absent from this alert model.
     def get_device_analytics(self) -> DeviceAnalyticsResponse:
         devices = self.list_devices()
         alerts = self.list_alerts()

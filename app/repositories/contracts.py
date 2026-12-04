@@ -9,6 +9,7 @@ from app.models import (
 
 
 class DeviceRepository(Protocol):
+    # Return read-only aggregates and alert/device joins for the analytics endpoint.
     def get_device_analytics(self) -> DeviceAnalyticsResponse: ...
 
     def add_device(self, device: DeviceResponse) -> DeviceResponse: ...
